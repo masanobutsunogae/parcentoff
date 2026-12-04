@@ -1,9 +1,9 @@
-// context/AvatarContext.tsx
+// src/context/AvatarContext.tsx
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ImageSourcePropType } from 'react-native';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-// ※ PointContext.tsx と同じ firebaseConfig のパスに合わせてください
+// ※ 今の AvatarContext.tsx に書かれている firebaseConfig のパスと同じにしてください
 import { auth, db } from '../../firebaseConfig';
 
 export type AvatarCategory = 'buddy' | 'accessory' | 'snack' | 'bg';
@@ -55,8 +55,8 @@ export const AVATAR_ITEMS: AvatarItem[] = [
 interface AvatarContextValue {
   ownedIds: string[];
   selection: AvatarSelection;
-  rescuedCount: number; // 救った食材数
-  savedYen: number; // 節約お手伝い額（円）
+  rescuedCount: number;
+  savedYen: number;
   isOwned: (itemId: string) => boolean;
   unlockItem: (itemId: string) => void;
   selectItem: (item: AvatarItem) => void;
@@ -81,7 +81,6 @@ export const AvatarProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [rescuedCount, setRescuedCount] = useState<number>(0);
   const [savedYen, setSavedYen] = useState<number>(0);
 
-  // 最新の状態を保持して部分更新時にズレないようにする
   const latestStateRef = useRef({
     ownedIds: DEFAULT_OWNED_IDS,
     selection: DEFAULT_SELECTION,
@@ -89,11 +88,7 @@ export const AvatarProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     savedYen: 0,
   });
 
-  useEffect(() => {
-    latestStateRef.current = { ownedIds, selection, rescuedCount, savedYen };
-  }, [ownedIds, selection, rescuedCount, savedYen]);
-
-  // Firestore へ保存する共通関数（{ merge: true } で ecoPoints を消さずに保存）
+  // Firestore へ保存する共通関数（初期無料アイテムを必ず含めて保存）
   const persistAvatarData = async (
     targetUid: string,
     nextData: {
@@ -104,11 +99,13 @@ export const AvatarProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   ) => {
     try {
+      const mergedOwnedIds = Array.from(new Set([...DEFAULT_OWNED_IDS, ...nextData.ownedIds]));
+
       await setDoc(
         doc(db, 'users', targetUid),
         {
           avatar: {
-            ownedIds: nextData.ownedIds,
+            ownedIds: mergedOwnedIds,
             selection: {
               buddyId: nextData.selection.buddyId ?? 'buddy_chick',
               accessoryId: nextData.selection.accessoryId ?? null,
@@ -126,7 +123,6 @@ export const AvatarProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  // ログイン状態と Firestore の avatar データを同期
   useEffect(() => {
     let unsubscribeSnapshot: (() => void) | undefined;
 
@@ -148,24 +144,46 @@ export const AvatarProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (snapshot) => {
           const data = snapshot.data();
           if (data?.avatar) {
-            const loadedOwned = Array.isArray(data.avatar.ownedIds)
-              ? data.avatar.ownedIds
-              : DEFAULT_OWNED_IDS;
+            const rawOwned = Array.isArray(data.avatar.ownedIds) ? data.avatar.ownedIds : [];
             const loadedSelection: AvatarSelection = {
               buddyId: data.avatar.selection?.buddyId ?? 'buddy_chick',
               accessoryId: data.avatar.selection?.accessoryId ?? null,
               snackId: data.avatar.selection?.snackId ?? null,
               bgId: data.avatar.selection?.bgId ?? 'bg_cream',
             };
+
+            // 初期アイテム ＋ 保存済みアイテム ＋ 今装備中のアイテム を合体して欠けを自動修復
+            const currentlyEquipped = [
+              loadedSelection.buddyId,
+              loadedSelection.accessoryId,
+              loadedSelection.snackId,
+              loadedSelection.bgId,
+            ].filter((id): id is string => Boolean(id));
+
+            const loadedOwned = Array.from(
+              new Set([...DEFAULT_OWNED_IDS, ...rawOwned, ...currentlyEquipped])
+            );
+
             const loadedRescued = typeof data.avatar.rescuedCount === 'number' ? data.avatar.rescuedCount : 0;
             const loadedSavedYen = typeof data.avatar.savedYen === 'number' ? data.avatar.savedYen : 0;
+
+            latestStateRef.current = {
+              ownedIds: loadedOwned,
+              selection: loadedSelection,
+              rescuedCount: loadedRescued,
+              savedYen: loadedSavedYen,
+            };
 
             setOwnedIds(loadedOwned);
             setSelection(loadedSelection);
             setRescuedCount(loadedRescued);
             setSavedYen(loadedSavedYen);
+
+            // Firestore側の ownedIds に欠けがあった場合は自動修復して保存
+            if (loadedOwned.length !== rawOwned.length) {
+              persistAvatarData(user.uid, latestStateRef.current);
+            }
           } else {
-            // 初回アクセス時は初期アバターデータを Firestore に作成
             persistAvatarData(user.uid, latestStateRef.current);
           }
         },
@@ -184,64 +202,66 @@ export const AvatarProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isOwned = (itemId: string) => ownedIds.includes(itemId);
 
   const unlockItem = (itemId: string) => {
-    setOwnedIds((prev) => {
-      if (prev.includes(itemId)) return prev;
-      const nextOwned = [...prev, itemId];
-      if (uid) {
-        persistAvatarData(uid, { ...latestStateRef.current, ownedIds: nextOwned });
-      }
-      return nextOwned;
-    });
+    if (latestStateRef.current.ownedIds.includes(itemId)) return;
+    const nextOwned = Array.from(
+      new Set([...DEFAULT_OWNED_IDS, ...latestStateRef.current.ownedIds, itemId])
+    );
+    latestStateRef.current = { ...latestStateRef.current, ownedIds: nextOwned };
+    setOwnedIds(nextOwned);
+    if (uid) {
+      persistAvatarData(uid, latestStateRef.current);
+    }
   };
 
   const selectItem = (item: AvatarItem) => {
-    setSelection((prev) => {
-      let nextSelection: AvatarSelection;
-      switch (item.category) {
-        case 'buddy':
-          nextSelection = { ...prev, buddyId: item.id };
-          break;
-        case 'accessory':
-          nextSelection = { ...prev, accessoryId: prev.accessoryId === item.id ? null : item.id };
-          break;
-        case 'snack':
-          nextSelection = { ...prev, snackId: prev.snackId === item.id ? null : item.id };
-          break;
-        case 'bg':
-          nextSelection = { ...prev, bgId: item.id };
-          break;
-      }
-      if (uid) {
-        persistAvatarData(uid, { ...latestStateRef.current, selection: nextSelection });
-      }
-      return nextSelection;
-    });
+    const prev = latestStateRef.current.selection;
+    let nextSelection: AvatarSelection;
+    switch (item.category) {
+      case 'buddy':
+        nextSelection = { ...prev, buddyId: item.id };
+        break;
+      case 'accessory':
+        nextSelection = { ...prev, accessoryId: prev.accessoryId === item.id ? null : item.id };
+        break;
+      case 'snack':
+        nextSelection = { ...prev, snackId: prev.snackId === item.id ? null : item.id };
+        break;
+      case 'bg':
+        nextSelection = { ...prev, bgId: item.id };
+        break;
+    }
+    latestStateRef.current = { ...latestStateRef.current, selection: nextSelection };
+    setSelection(nextSelection);
+    if (uid) {
+      persistAvatarData(uid, latestStateRef.current);
+    }
   };
 
   const clearCategory = (category: 'accessory' | 'snack') => {
-    setSelection((prev) => {
-      const nextSelection: AvatarSelection = {
-        ...prev,
-        ...(category === 'accessory' ? { accessoryId: null } : { snackId: null }),
-      };
-      if (uid) {
-        persistAvatarData(uid, { ...latestStateRef.current, selection: nextSelection });
-      }
-      return nextSelection;
-    });
+    const prev = latestStateRef.current.selection;
+    const nextSelection: AvatarSelection = {
+      ...prev,
+      ...(category === 'accessory' ? { accessoryId: null } : { snackId: null }),
+    };
+    latestStateRef.current = { ...latestStateRef.current, selection: nextSelection };
+    setSelection(nextSelection);
+    if (uid) {
+      persistAvatarData(uid, latestStateRef.current);
+    }
   };
 
   const addRescueRecord = (count: number, yen: number) => {
     const nextRescued = latestStateRef.current.rescuedCount + Math.max(0, count);
     const nextSavedYen = latestStateRef.current.savedYen + Math.max(0, yen);
+    latestStateRef.current = {
+      ...latestStateRef.current,
+      rescuedCount: nextRescued,
+      savedYen: nextSavedYen,
+    };
     setRescuedCount(nextRescued);
     setSavedYen(nextSavedYen);
     if (uid) {
-      persistAvatarData(uid, {
-        ...latestStateRef.current,
-        rescuedCount: nextRescued,
-        savedYen: nextSavedYen,
-      });
+      persistAvatarData(uid, latestStateRef.current);
     }
   };
 

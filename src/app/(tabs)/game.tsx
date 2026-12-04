@@ -68,8 +68,21 @@ export default function GameScreen() {
     setConfirmItem(item);
   };
 
-  const handleConfirmPurchase = () => {
+const handleConfirmPurchase = () => {
     if (!confirmItem) return;
+
+    // すでに所持済みならポイントを使わず装備だけする
+    if (isOwned(confirmItem.id)) {
+      selectItem(confirmItem);
+      setConfirmItem(null);
+      return;
+    }
+
+    // 残高不足チェック（足りなければ購入処理を中断）
+    if (points < confirmItem.cost) {
+      return;
+    }
+
     const success = spendPoints(confirmItem.cost);
     if (success) {
       unlockItem(confirmItem.id);

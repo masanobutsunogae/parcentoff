@@ -64,7 +64,7 @@ export function PointProvider({ children }: { children: React.ReactNode }) {
       if (docSnap.exists()) {
         const data = docSnap.data();
         if (typeof data.ecoPoints === 'number') {
-          setPoints(data.ecoPoints);
+          setPoints(Math.max(0, data.ecoPoints));
         }
       }
     });
@@ -84,20 +84,24 @@ export function PointProvider({ children }: { children: React.ReactNode }) {
     }).catch((err) => console.error('ポイント加算エラー:', err));
   };
 
-  // ④ ポイント消費（残高チェック ＋ 即画面反映 ＋ Firestoreへ減算保存）
+  // ④ ポイント消費（残高不足なら false を返して絶対にマイナスにしない）
   const spendPoints = (amount: number): boolean => {
-    if (amount <= 0) return true;
-    if (points < amount) {
+    if (amount < 0 || points < amount) {
       return false;
     }
 
-    setPoints((prev) => prev - amount);
+    const nextPoints = Math.max(0, points - amount);
+    setPoints(nextPoints);
 
     if (uid) {
-      updateDoc(doc(db, 'users', uid), {
-        ecoPoints: increment(-amount),
-        updatedAt: serverTimestamp(),
-      }).catch((err) => console.error('ポイント消費エラー:', err));
+      setDoc(
+        doc(db, 'users', uid),
+        {
+          ecoPoints: nextPoints,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch((err) => console.error('ポイント消費エラー:', err));
     }
 
     return true;

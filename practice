@@ -38,3 +38,5 @@ npx expo start
 データベースを使用するためにはターミナルで
 npm install firebase
 を実行する
+
+idごとの情報保存はsrc/context/AvatarContext.tsxに書かれているので、そちらを参考にしてください。
