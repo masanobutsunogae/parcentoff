@@ -44,6 +44,9 @@ export default function SearchScreen() {
   const [unregisteredLocation, setUnregisteredLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+  const [currentLocation, setCurrentLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [isGettingLocation, setIsGettingLocation] = useState(false);
+  const [locationMessage, setLocationMessage] = useState('');
 
   // Firestoreから取得した店舗・商品データ
   const [stores, setStores] = useState<Store[]>([]);
@@ -229,6 +232,45 @@ export default function SearchScreen() {
     }
   };
 
+  const getCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationMessage('このブラウザでは位置情報を利用できません。');
+      return;
+    }
+
+    setIsGettingLocation(true);
+    setLocationMessage('現在地を取得しています...');
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const location = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        };
+        setCurrentLocation(location);
+        setLocationMessage('現在地を地図に表示しました。');
+        setIsGettingLocation(false);
+      },
+      (error) => {
+        console.error('現在地の取得に失敗しました:', error);
+        if (error.code === error.PERMISSION_DENIED) {
+          setLocationMessage('位置情報の利用が許可されていません。ブラウザの設定をご確認ください。');
+        } else if (error.code === error.TIMEOUT) {
+          setLocationMessage('現在地の取得がタイムアウトしました。もう一度お試しください。');
+        } else {
+          setLocationMessage('現在地を取得できませんでした。位置情報の設定や通信状態をご確認ください。');
+        }
+        setIsGettingLocation(false);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      }
+    );
+  };
+
+
   const closePostForm = () => {
     // 地図コンポーネントはアンマウントせず非表示にするため、戻った際も地図の位置を保ちます。
     setScreen('map');
@@ -251,7 +293,7 @@ export default function SearchScreen() {
     );
   }
 
-  const { MapContainer, TileLayer, CircleMarker, Popup, useMapEvents } = MapComponent;
+  const { MapContainer, TileLayer, CircleMarker, Popup, useMapEvents, useMap } = MapComponent;
   const MapClickHandler = ({ onSelect }: { onSelect: (latitude: number, longitude: number) => void }) => {
     useMapEvents({
       click(event: any) {
@@ -260,6 +302,17 @@ export default function SearchScreen() {
     });
     return null;
   };
+
+  const MapCenterUpdater = ({ location }: { location: { latitude: number; longitude: number } | null }) => {
+    const map = useMap();
+    useEffect(() => {
+      if (location) {
+        map.setView([location.latitude, location.longitude], 15);
+      }
+    }, [map, location]);
+    return null;
+  };
+
   const center: [number, number] = [35.1709, 136.8815];
 
   const inputStyle = {
@@ -287,10 +340,22 @@ export default function SearchScreen() {
           お店・商品を地図から探す
         </Text>
         <Pressable
+          onPress={getCurrentLocation}
+          disabled={isGettingLocation}
+          style={{ backgroundColor: '#287A3B', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 9, alignItems: 'center', marginBottom: 8, opacity: isGettingLocation ? 0.6 : 1 }}
+        >
+          <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{isGettingLocation ? '現在地を取得中...' : '現在地を取得'}</Text>
+        </Pressable>
+        {locationMessage ? (
+          <Text style={{ color: locationMessage.includes('表示しました') ? '#287A3B' : '#805A16', fontSize: 13, marginBottom: 8 }}>
+            {locationMessage}
+          </Text>
+        ) : null}
+        <Pressable
           onPress={startUnregisteredPost}
           style={{ backgroundColor: '#F39C35', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 9, alignItems: 'center', marginBottom: 10 }}
         >
-          <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>店舗を指定せずに投稿</Text>
+          <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>地図上で場所を選んで店舗なし投稿</Text>
         </Pressable>
         {isPickingLocation ? (
           <Text style={{ color: '#805A16', marginBottom: 8 }}>地図上の投稿したい場所をタップしてください。</Text>
@@ -303,15 +368,52 @@ export default function SearchScreen() {
           <MapContainer
             center={center}
             zoom={13}
+            minZoom={2}
+            maxZoom={19}
+            maxBounds={[[-85, -180], [85, 180]]}
+            maxBoundsViscosity={1}
             style={{ height: '100%', width: '100%' }}
           >
+            <MapCenterUpdater location={currentLocation} />
             {isPickingLocation ? (
               <MapClickHandler onSelect={openUnregisteredPostForm} />
             ) : null}
             <TileLayer
               attribution="&copy; OpenStreetMap contributors"
               url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              noWrap={true}
             />
+
+            {currentLocation ? (
+              <CircleMarker
+                center={[currentLocation.latitude, currentLocation.longitude]}
+                radius={9}
+                pathOptions={{ color: '#FFFFFF', weight: 3, fillColor: '#2878E5', fillOpacity: 1 }}
+              >
+                <Popup>
+                  <View style={{ minWidth: 170, gap: 8 }}>
+                    <Text style={{ fontWeight: 'bold', fontSize: 15 }}>現在地</Text>
+                    <Text style={{ fontSize: 12, color: '#596659' }}>
+                      この場所に店舗を指定せず商品を投稿できます。
+                    </Text>
+                    <Pressable
+                      onPress={() => openUnregisteredPostForm(currentLocation.latitude, currentLocation.longitude)}
+                      style={{
+                        backgroundColor: '#F39C35',
+                        paddingVertical: 9,
+                        paddingHorizontal: 12,
+                        borderRadius: 8,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>
+                        この場所に商品を投稿
+                      </Text>
+                    </Pressable>
+                  </View>
+                </Popup>
+              </CircleMarker>
+            ) : null}
 
             {/* 登録済み店舗：商品投稿の有無でピンの色を変更 */}
             {stores.map((store) => {
