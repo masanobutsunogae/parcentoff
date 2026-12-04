@@ -1,22 +1,23 @@
 // GameScreen.tsx（または app/(tabs)/game.tsx）
-import React, { useState } from 'react';
-import {
-  Modal,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { usePoints } from '@/context/PointContext';
+import { BuddyCharacter } from '@/components/BuddyCharacter';
 import {
   AVATAR_ITEMS,
   AvatarCategory,
   AvatarItem,
   useAvatar,
 } from '@/context/AvatarContext';
-import { BuddyCharacter } from '@/components/BuddyCharacter';
+import { usePoints } from '@/context/PointContext';
+import { useState } from 'react';
+import {
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const CATEGORY_TABS: { key: AvatarCategory; label: string }[] = [
   { key: 'buddy', label: 'おともだち' },
@@ -26,6 +27,9 @@ const CATEGORY_TABS: { key: AvatarCategory; label: string }[] = [
 ];
 
 export default function GameScreen() {
+  const insets = useSafeAreaInsets();
+  const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
+
   const { points, spendPoints } = usePoints();
   const {
     selection,
@@ -38,7 +42,7 @@ export default function GameScreen() {
 
   const [activeTab, setActiveTab] = useState<AvatarCategory>('buddy');
   const [confirmItem, setConfirmItem] = useState<AvatarItem | null>(null);
-  const [eatTrigger, setEatTrigger] = useState(0); 
+  const [eatTrigger, setEatTrigger] = useState(0);
 
   const currentBuddy =
     AVATAR_ITEMS.find((i) => i.id === selection.buddyId) ?? AVATAR_ITEMS[0];
@@ -83,8 +87,13 @@ export default function GameScreen() {
   const actionWord = confirmItem?.category === 'buddy' ? 'お迎え' : '交換';
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.container}>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.container,
+          { paddingBottom: 96 + bottomInset },
+        ]}
+      >
         {/* ① 左右いっぱいの「おへやステージ」（タップでおやつをもぐもぐ） */}
         <TouchableOpacity
           activeOpacity={0.95}
@@ -310,7 +319,6 @@ const styles = StyleSheet.create({
   },
   container: {
     padding: 16,
-    paddingBottom: 32,
   },
   // 左右いっぱいの全身表示ステージ
   stageCard: {
@@ -342,21 +350,21 @@ const styles = StyleSheet.create({
     color: '#4A3B2C',
   },
   snackTag: {
-   position: 'absolute',
-   top: 12,
-   right: 14,
-   backgroundColor: 'rgba(255, 255, 255, 0.88)',
-   paddingHorizontal: 10,
-   paddingVertical: 5,
-   borderRadius: 999,
-   borderWidth: 1,
-   borderColor: '#EADBC8',
- },
- snackTagText: {
-   fontSize: 11,
-   fontWeight: '600',
-   color: '#7A5C38',
-},
+    position: 'absolute',
+    top: 12,
+    right: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.88)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#EADBC8',
+  },
+  snackTagText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#7A5C38',
+  },
   stageFloor: {
     position: 'absolute',
     bottom: 0,
@@ -371,21 +379,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'center',
-  },
-  snackOnFloor: {
-    marginLeft: -4,
-    marginBottom: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#EADBC8',
-  },
-  snackEmoji: {
-    fontSize: 24,
   },
   // ステージ下のポイント＆実績カード
   statsCard: {
