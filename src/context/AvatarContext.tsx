@@ -1,9 +1,18 @@
+<<<<<<< Updated upstream
 // src/context/AvatarContext.tsx
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ImageSourcePropType } from 'react-native';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 // ※ 今の AvatarContext.tsx に書かれている firebaseConfig のパスと同じにしてください
+=======
+// context/AvatarContext.tsx
+import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ImageSourcePropType } from 'react-native';
+// ※ PointContext.tsx と同じ firebaseConfig のパスに合わせてください
+>>>>>>> Stashed changes
 import { auth, db } from '../../firebaseConfig';
 
 export type AvatarCategory = 'buddy' | 'accessory' | 'snack' | 'bg';
