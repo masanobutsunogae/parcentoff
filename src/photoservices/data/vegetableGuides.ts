@@ -1,6 +1,6 @@
 // data/vegetableGuides.ts
 
-export type NormalizedVegetable = 'tomato' | 'avocado' | 'banana' | 'generic';
+export type NormalizedVegetable = 'tomato' | 'avocado' | 'banana' | 'apple' | 'generic';
 
 export type RipenessChecklistRow = {
   point: string;
@@ -97,6 +97,39 @@ export const VEGETABLE_GUIDES: Record<NormalizedVegetable, VegetableGuideConfig>
     displayName: 'バナナ',
     summary:
         'シュガースポットの広がり具合、形や色合い、房の位置、茎の状態を確認し、用途や予定日に合う熟度を見極めます。',
+    checklist: [
+        {
+          point: '1.シュガースポット',
+          goodSign: '皮に茶褐色の斑点が現れていると完熟の証。',
+          cautionSign: '全体に広がって黒ずんでいる(過熟・痛み)。斑点が全くない(未熟)',
+          photoNote: '全体にどの程度斑点がちらばっているかを基準にします。'
+        },
+        {
+          point: '2.形や太さ',
+          goodSign:'付け根から先端までずんぐりと太く、丸みがある',
+          cautionSign: '細長くて角張っている。',
+          photoNote: '撮影角度や向きによって見え方が変わります。'
+        },
+        {
+          point: '3.茎の状態',
+          goodSign: '茎が太くて短く、しっかりしている。',
+          cautionSign: '茎が細くて長い、または周囲が黒く変色している。',
+          photoNote: '撮影している距離によって見え方が変わります。'
+        },
+        {
+          point: '4.房の位置',
+          goodSign: '両端が切り離された跡がある。(房の真ん中だった)',
+          cautionSign: '片方だけ切り離された跡がある。(端のバナナ)',
+          photoNote: 'この項目はあくまで参考で、絶対ではありません。'
+        }
+    ],
+  },
+  apple:{
+    key: 'apple',
+    keywords: ['リンゴ','apple','りんご'],
+    displayName: 'リンゴ',
+    summary:
+        'おしりの色や、皮の状態、軸の太さや重さを確認し、用途や予定日に合う熟度を見極めます。',
     checklist: [
         {
         point: '1.シュガースポット',

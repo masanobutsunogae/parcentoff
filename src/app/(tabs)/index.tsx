@@ -1,6 +1,7 @@
 
 import {
   Image,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // 仮の商品データ
 const posts = [
@@ -41,6 +43,10 @@ const posts = [
 ];
 
 export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
+  const topInset = Platform.OS === 'web' ? 0 : insets.top;
+  const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
+  
   return (
     <View style={styles.container}>
       <ScrollView showsVerticalScrollIndicator={false}>
@@ -117,7 +123,6 @@ export default function HomeScreen() {
         <Text style={styles.footer}>
           みんなで食品ロスを減らしましょう！
         </Text>
-
       </ScrollView>
     </View>
   );

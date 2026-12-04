@@ -35,7 +35,7 @@ const TOUCH_OPTIONS: { id: TouchFeel; label: string }[] = [
   { id: 'soft_or_heavy', label: '柔らかめ・重め' },
 ];
 
-const SUGGESTED_VEGGIES = ['アボカド', 'トマト', 'バナナ', 'ピーマン', 'ナス'];
+const SUGGESTED_VEGGIES = ['アボカド', 'トマト', 'バナナ', 'りんご' , 'ピーマン', 'ナス'];
 
 export default function PhotoScreen() {
   const router = useRouter();
