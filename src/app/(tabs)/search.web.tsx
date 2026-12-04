@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Pressable,
   ScrollView,
   Text,
@@ -47,6 +48,19 @@ export default function SearchScreen() {
   const [currentLocation, setCurrentLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isGettingLocation, setIsGettingLocation] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
+  const [searchMode, setSearchMode] = useState<'posts' | 'stores'>('posts');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mapFocus, setMapFocus] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
+  const searchPanelProgress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(searchPanelProgress, {
+      toValue: isSearchPanelOpen ? 1 : 0,
+      duration: 240,
+      useNativeDriver: true,
+    }).start();
+  }, [isSearchPanelOpen, searchPanelProgress]);
 
   // Firestoreから取得した店舗・商品データ
   const [stores, setStores] = useState<Store[]>([]);
@@ -118,6 +132,63 @@ export default function SearchScreen() {
     }
     return Math.round(((original - discounted) / original) * 100);
   }, [originalPrice, discountPrice]);
+
+  // 投稿の位置を取得（店舗投稿は店舗の座標、店舗未登録投稿は投稿自体の座標）
+  const getPostLocation = (post: Post) => {
+    if (post.storeId) {
+      const store = stores.find((item) => item.id === post.storeId);
+      return store ? { latitude: store.latitude, longitude: store.longitude } : null;
+    }
+    if (typeof post.latitude === 'number' && typeof post.longitude === 'number') {
+      return { latitude: post.latitude, longitude: post.longitude };
+    }
+    return null;
+  };
+
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
+  const filteredPosts = useMemo(
+    () => posts.filter((post) => {
+      const store = stores.find((item) => item.id === post.storeId);
+      const searchableText = `${post.productName} ${post.description ?? ''} ${store?.name ?? ''} ${store?.address ?? ''}`.toLocaleLowerCase();
+      return normalizedQuery.length === 0 || searchableText.includes(normalizedQuery);
+    }),
+    [posts, stores, normalizedQuery]
+  );
+  const filteredStores = useMemo(
+    () => stores.filter((store) =>
+      `${store.name} ${store.address}`.toLocaleLowerCase().includes(normalizedQuery)
+    ),
+    [stores, normalizedQuery]
+  );
+  const nearbyPosts = useMemo(() => {
+    if (!currentLocation) return [];
+    const distanceKm = (latitude: number, longitude: number) => {
+      const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
+      const earthRadiusKm = 6371;
+      const dLat = toRadians(latitude - currentLocation.latitude);
+      const dLon = toRadians(longitude - currentLocation.longitude);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRadians(currentLocation.latitude)) *
+          Math.cos(toRadians(latitude)) *
+          Math.sin(dLon / 2) ** 2;
+      return 2 * earthRadiusKm * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+    return posts
+      .map((post) => {
+        const location = getPostLocation(post);
+        return location ? { post, location, distance: distanceKm(location.latitude, location.longitude) } : null;
+      })
+      .filter((item): item is { post: Post; location: { latitude: number; longitude: number }; distance: number } =>
+        item !== null && item.distance <= 5
+      )
+      .sort((a, b) => a.distance - b.distance);
+  }, [posts, stores, currentLocation]);
+
+  const moveToLocation = (location: { latitude: number; longitude: number }) => {
+    setMapFocus(location);
+    setIsSearchPanelOpen(false);
+  };
 
   const openPostForm = (store: Store) => {
     setEditingPostId(null);
@@ -248,6 +319,7 @@ export default function SearchScreen() {
           longitude: position.coords.longitude,
         };
         setCurrentLocation(location);
+        setMapFocus(location);
         setLocationMessage('現在地を地図に表示しました。');
         setIsGettingLocation(false);
       },
@@ -284,6 +356,35 @@ export default function SearchScreen() {
     setUnregisteredLocation(null);
   };
 
+  // 地図用の子コンポーネントは一度だけ生成し、親画面の再描画で作り直されないようにします。
+  // これにより検索パネルやFirestoreの更新で地図が再初期化されるのを防ぎます。
+  const mapHelpers = useMemo(() => {
+    if (!MapComponent) return null;
+
+    const { useMapEvents, useMap } = MapComponent;
+
+    const MapClickHandler = ({ onSelect }: { onSelect: (latitude: number, longitude: number) => void }) => {
+      useMapEvents({
+        click(event: any) {
+          onSelect(event.latlng.lat, event.latlng.lng);
+        },
+      });
+      return null;
+    };
+
+    const MapCenterUpdater = ({ location }: { location: { latitude: number; longitude: number } | null }) => {
+      const map = useMap();
+      useEffect(() => {
+        if (location) {
+          map.setView([location.latitude, location.longitude], 15);
+        }
+      }, [map, location]);
+      return null;
+    };
+
+    return { MapClickHandler, MapCenterUpdater };
+  }, [MapComponent]);
+
   if (!MapComponent) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
@@ -293,25 +394,8 @@ export default function SearchScreen() {
     );
   }
 
-  const { MapContainer, TileLayer, CircleMarker, Popup, useMapEvents, useMap } = MapComponent;
-  const MapClickHandler = ({ onSelect }: { onSelect: (latitude: number, longitude: number) => void }) => {
-    useMapEvents({
-      click(event: any) {
-        onSelect(event.latlng.lat, event.latlng.lng);
-      },
-    });
-    return null;
-  };
-
-  const MapCenterUpdater = ({ location }: { location: { latitude: number; longitude: number } | null }) => {
-    const map = useMap();
-    useEffect(() => {
-      if (location) {
-        map.setView([location.latitude, location.longitude], 15);
-      }
-    }, [map, location]);
-    return null;
-  };
+  const { MapContainer, TileLayer, CircleMarker, Popup } = MapComponent;
+  const { MapClickHandler, MapCenterUpdater } = mapHelpers!;
 
   const center: [number, number] = [35.1709, 136.8815];
 
@@ -332,39 +416,109 @@ export default function SearchScreen() {
       <View
         style={{
           flex: 1,
-          padding: 16,
+          padding: 0,
           display: screen === 'map' ? 'flex' : 'none',
         }}
       >
-        <Text style={{ fontSize: 23, fontWeight: 'bold', marginBottom: 12, color: '#243024' }}>
-          お店・商品を地図から探す
-        </Text>
-        <Pressable
-          onPress={getCurrentLocation}
-          disabled={isGettingLocation}
-          style={{ backgroundColor: '#287A3B', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 9, alignItems: 'center', marginBottom: 8, opacity: isGettingLocation ? 0.6 : 1 }}
-        >
-          <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{isGettingLocation ? '現在地を取得中...' : '現在地を取得'}</Text>
-        </Pressable>
         {locationMessage ? (
-          <Text style={{ color: locationMessage.includes('表示しました') ? '#287A3B' : '#805A16', fontSize: 13, marginBottom: 8 }}>
-            {locationMessage}
-          </Text>
-        ) : null}
-        <Pressable
-          onPress={startUnregisteredPost}
-          style={{ backgroundColor: '#F39C35', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 9, alignItems: 'center', marginBottom: 10 }}
-        >
-          <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>地図上で場所を選んで店舗なし投稿</Text>
-        </Pressable>
-        {isPickingLocation ? (
-          <Text style={{ color: '#805A16', marginBottom: 8 }}>地図上の投稿したい場所をタップしてください。</Text>
-        ) : null}
-        {saveMessage ? (
-          <Text style={{ color: saveMessage.includes('しました') ? '#287A3B' : '#B34B42', marginBottom: 8 }}>{saveMessage}</Text>
+          <View style={{ position: 'absolute', top: 74, left: 16, right: 16, zIndex: 1200, backgroundColor: '#FFFFFF', borderRadius: 9, padding: 9, elevation: 3 }}>
+            <Text style={{ color: locationMessage.includes('表示しました') ? '#287A3B' : '#805A16', fontSize: 12 }}>{locationMessage}</Text>
+          </View>
         ) : null}
 
-        <View style={{ flex: 1, minHeight: 400 }}>
+        {isPickingLocation ? (
+          <View style={{ position: 'absolute', top: 74, left: 16, right: 16, zIndex: 1200, backgroundColor: '#FFF6E5', borderRadius: 9, padding: 10 }}>
+            <Text style={{ color: '#805A16', fontWeight: 'bold', textAlign: 'center' }}>投稿したい場所を地図上でタップしてください</Text>
+          </View>
+        ) : null}
+
+        <Pressable
+          onPress={() => setIsSearchPanelOpen((open) => !open)}
+          accessibilityRole="button"
+          accessibilityLabel={isSearchPanelOpen ? '検索パネルを閉じる' : '検索パネルを開く'}
+          style={{ position: 'absolute', top: 14, left: 16, right: 16, zIndex: 1300, backgroundColor: '#FFFFFF', borderRadius: 24, paddingVertical: 13, paddingHorizontal: 16, alignItems: 'center', borderWidth: 1, borderColor: '#E1E7DF', elevation: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.16, shadowRadius: 4 }}
+        >
+          <Text style={{ color: '#243024', fontWeight: 'bold', fontSize: 15 }}>
+            {isSearchPanelOpen ? '⌃  検索・近くの投稿を閉じる' : '⌕  商品・店舗を検索 ／ 近くの投稿'}
+          </Text>
+        </Pressable>
+
+        <Animated.View
+          pointerEvents={isSearchPanelOpen ? 'auto' : 'none'}
+          style={{
+            position: 'absolute', top: 62, left: 12, right: 12, zIndex: 1250,
+            maxHeight: '68%', backgroundColor: '#FFFFFF', borderRadius: 14,
+            borderWidth: 1, borderColor: '#E3E8E1', padding: 12, elevation: 8,
+            shadowColor: '#000000', shadowOffset: { width: 0, height: 3 },
+            shadowOpacity: 0.2, shadowRadius: 6, opacity: searchPanelProgress,
+            transform: [{ translateY: searchPanelProgress.interpolate({ inputRange: [0, 1], outputRange: [-520, 0] }) }],
+          }}
+        >
+          <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder={searchMode === 'posts' ? '商品名・説明文から検索' : '店舗名・住所から検索'}
+              placeholderTextColor="#899389"
+              style={{ borderWidth: 1, borderColor: '#D7DDD5', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: '#243024', marginBottom: 9 }}
+            />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable onPress={() => setSearchMode('posts')} style={{ flex: 1, paddingVertical: 9, borderRadius: 8, alignItems: 'center', backgroundColor: searchMode === 'posts' ? '#287A3B' : '#EEF2EC' }}>
+                <Text style={{ color: searchMode === 'posts' ? '#FFFFFF' : '#526052', fontWeight: 'bold' }}>投稿を探す</Text>
+              </Pressable>
+              <Pressable onPress={() => setSearchMode('stores')} style={{ flex: 1, paddingVertical: 9, borderRadius: 8, alignItems: 'center', backgroundColor: searchMode === 'stores' ? '#287A3B' : '#EEF2EC' }}>
+                <Text style={{ color: searchMode === 'stores' ? '#FFFFFF' : '#526052', fontWeight: 'bold' }}>店舗を探す</Text>
+              </Pressable>
+            </View>
+            <View style={{ marginTop: 8 }}>
+              {searchMode === 'posts' ? (
+                filteredPosts.length > 0 ? filteredPosts.slice(0, 8).map((post) => {
+                  const store = stores.find((item) => item.id === post.storeId);
+                  const location = getPostLocation(post);
+                  return (
+                    <Pressable key={post.id} disabled={!location} onPress={() => location && moveToLocation(location)} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EEF1EC', opacity: location ? 1 : 0.5 }}>
+                      <Text style={{ color: '#243024', fontWeight: 'bold' }}>{post.productName}</Text>
+                      <Text style={{ color: '#687468', fontSize: 12 }}>{store?.name ?? '店舗未登録'} ・ {post.discountPrice.toLocaleString()}円（{post.discountRate}% OFF）</Text>
+                      {!location ? <Text style={{ color: '#A16A22', fontSize: 11 }}>位置情報がないため地図に移動できません</Text> : null}
+                    </Pressable>
+                  );
+                }) : <Text style={{ color: '#687468', paddingVertical: 8 }}>該当する投稿はありません。</Text>
+              ) : (
+                filteredStores.length > 0 ? filteredStores.slice(0, 8).map((store) => (
+                  <Pressable key={store.id} onPress={() => moveToLocation({ latitude: store.latitude, longitude: store.longitude })} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EEF1EC' }}>
+                    <Text style={{ color: '#243024', fontWeight: 'bold' }}>{store.name}</Text>
+                    <Text style={{ color: '#687468', fontSize: 12 }}>{store.address}</Text>
+                  </Pressable>
+                )) : <Text style={{ color: '#687468', paddingVertical: 8 }}>該当する店舗はありません。</Text>
+              )}
+            </View>
+            <View style={{ height: 1, backgroundColor: '#E8EDE6', marginVertical: 10 }} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+              <Text style={{ color: '#243024', fontWeight: 'bold', fontSize: 15 }}>近くの投稿（5km以内）</Text>
+              <Pressable onPress={getCurrentLocation} disabled={isGettingLocation}>
+                <Text style={{ color: '#2878E5', fontWeight: 'bold', fontSize: 12 }}>{isGettingLocation ? '取得中…' : '現在地を更新'}</Text>
+              </Pressable>
+            </View>
+            {!currentLocation ? (
+              <Text style={{ color: '#687468', fontSize: 12 }}>現在地を取得すると、近くの商品投稿を距離の近い順に表示します。</Text>
+            ) : nearbyPosts.length > 0 ? (
+              nearbyPosts.slice(0, 6).map(({ post, location, distance }) => (
+                <Pressable key={post.id} onPress={() => moveToLocation(location)} style={{ paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#EEF1EC' }}>
+                  <Text style={{ color: '#243024', fontWeight: 'bold' }}>{post.productName}</Text>
+                  <Text style={{ color: '#687468', fontSize: 12 }}>{post.discountPrice.toLocaleString()}円 ・ 現在地から約{distance < 1 ? `${Math.round(distance * 1000)}m` : `${distance.toFixed(1)}km`}</Text>
+                </Pressable>
+              ))
+            ) : <Text style={{ color: '#687468', fontSize: 12 }}>現在地から5km以内に投稿はありません。</Text>}
+          </ScrollView>
+        </Animated.View>
+
+        {saveMessage ? (
+          <View style={{ position: 'absolute', top: 74, left: 16, right: 16, zIndex: 1200, backgroundColor: '#FFFFFF', borderRadius: 9, padding: 9 }}>
+            <Text style={{ color: saveMessage.includes('しました') ? '#287A3B' : '#B34B42' }}>{saveMessage}</Text>
+          </View>
+        ) : null}
+
+        <View style={{ flex: 1, minHeight: 280 }}>
           <MapContainer
             center={center}
             zoom={13}
@@ -374,7 +528,7 @@ export default function SearchScreen() {
             maxBoundsViscosity={1}
             style={{ height: '100%', width: '100%' }}
           >
-            <MapCenterUpdater location={currentLocation} />
+            <MapCenterUpdater location={mapFocus} />
             {isPickingLocation ? (
               <MapClickHandler onSelect={openUnregisteredPostForm} />
             ) : null}
@@ -518,6 +672,57 @@ export default function SearchScreen() {
               ))}
           </MapContainer>
         </View>
+
+        <Pressable
+          onPress={() => {
+            setIsSearchPanelOpen(false);
+            startUnregisteredPost();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="地図にピンを置いて商品を投稿"
+          style={{
+            position: 'absolute', right: 22, bottom: 156, width: 54, height: 54,
+            borderRadius: 27, backgroundColor: isPickingLocation ? '#F39C35' : '#FFFFFF',
+            borderWidth: 1, borderColor: '#DCE4DC', alignItems: 'center',
+            justifyContent: 'center', zIndex: 1000, elevation: 6,
+            shadowColor: '#000000', shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.2, shadowRadius: 4,
+          }}
+        >
+          <Text style={{ fontSize: 25, color: isPickingLocation ? '#FFFFFF' : '#F39C35' }}>📍</Text>
+        </Pressable>
+
+        {/* 現在地取得ボタン：ピン投稿ボタンの下に配置 */}
+        <Pressable
+          onPress={getCurrentLocation}
+          disabled={isGettingLocation}
+          accessibilityRole="button"
+          accessibilityLabel={isGettingLocation ? '現在地を取得中' : '現在地を取得'}
+          style={{
+            position: 'absolute',
+            right: 22,
+            bottom: 90,
+            width: 54,
+            height: 54,
+            borderRadius: 27,
+            backgroundColor: '#FFFFFF',
+            borderWidth: 1,
+            borderColor: '#DCE4DC',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            elevation: 6,
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.2,
+            shadowRadius: 4,
+            opacity: isGettingLocation ? 0.65 : 1,
+          }}
+        >
+          <Text style={{ color: '#2878E5', fontSize: 29, lineHeight: 34, fontWeight: 'bold' }}>
+            {isGettingLocation ? '…' : '◎'}
+          </Text>
+        </Pressable>
       </View>
 
       {/* 投稿フォーム画面 */}
