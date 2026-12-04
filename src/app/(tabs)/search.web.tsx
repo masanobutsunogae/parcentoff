@@ -363,6 +363,55 @@ export default function SearchScreen() {
 
     const { useMapEvents, useMap } = MapComponent;
 
+    const ZoomButtons = () => {
+      const map = useMap();
+      const buttonStyle = {
+        width: 38,
+        height: 38,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center' as const,
+        justifyContent: 'center' as const,
+        borderWidth: 1,
+        borderColor: '#C8D0C8',
+      };
+
+      return (
+        <View
+          onClick={(event: any) => event.stopPropagation()}
+          style={{
+            position: 'absolute',
+            left: 22,
+            bottom: 114,
+            zIndex: 1000,
+            elevation: 6,
+            borderRadius: 8,
+            overflow: 'hidden',
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.2,
+            shadowRadius: 4,
+          }}
+        >
+          <Pressable
+            onPress={() => map.zoomIn()}
+            accessibilityRole="button"
+            accessibilityLabel="地図を拡大"
+            style={buttonStyle}
+          >
+            <Text style={{ fontSize: 25, lineHeight: 29, color: '#263326', fontWeight: 'bold' }}>+</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => map.zoomOut()}
+            accessibilityRole="button"
+            accessibilityLabel="地図を縮小"
+            style={{ ...buttonStyle, borderTopWidth: 0 }}
+          >
+            <Text style={{ fontSize: 25, lineHeight: 29, color: '#263326', fontWeight: 'bold' }}>−</Text>
+          </Pressable>
+        </View>
+      );
+    };
+
     const MapClickHandler = ({ onSelect }: { onSelect: (latitude: number, longitude: number) => void }) => {
       useMapEvents({
         click(event: any) {
@@ -382,7 +431,7 @@ export default function SearchScreen() {
       return null;
     };
 
-    return { MapClickHandler, MapCenterUpdater };
+    return { MapClickHandler, MapCenterUpdater, ZoomButtons };
   }, [MapComponent]);
 
   if (!MapComponent) {
@@ -395,7 +444,7 @@ export default function SearchScreen() {
   }
 
   const { MapContainer, TileLayer, CircleMarker, Popup } = MapComponent;
-  const { MapClickHandler, MapCenterUpdater } = mapHelpers!;
+  const { MapClickHandler, MapCenterUpdater, ZoomButtons } = mapHelpers!;
 
   const center: [number, number] = [35.1709, 136.8815];
 
@@ -522,6 +571,7 @@ export default function SearchScreen() {
           <MapContainer
             center={center}
             zoom={13}
+            zoomControl={false}
             minZoom={2}
             maxZoom={19}
             maxBounds={[[-85, -180], [85, 180]]}
@@ -529,6 +579,7 @@ export default function SearchScreen() {
             style={{ height: '100%', width: '100%' }}
           >
             <MapCenterUpdater location={mapFocus} />
+            <ZoomButtons />
             {isPickingLocation ? (
               <MapClickHandler onSelect={openUnregisteredPostForm} />
             ) : null}
@@ -676,7 +727,11 @@ export default function SearchScreen() {
         <Pressable
           onPress={() => {
             setIsSearchPanelOpen(false);
-            startUnregisteredPost();
+            if (isPickingLocation) {
+              setIsPickingLocation(false);
+            } else {
+              startUnregisteredPost();
+            }
           }}
           accessibilityRole="button"
           accessibilityLabel="地図にピンを置いて商品を投稿"
