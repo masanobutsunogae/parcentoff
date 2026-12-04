@@ -1,6 +1,10 @@
 // context/AvatarContext.tsx
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ImageSourcePropType } from 'react-native';
+import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+// ※ PointContext.tsx と同じ firebaseConfig のパスに合わせてください
+import { auth, db } from '../../firebaseConfig';
 
 export type AvatarCategory = 'buddy' | 'accessory' | 'snack' | 'bg';
 
@@ -60,53 +64,185 @@ interface AvatarContextValue {
   addRescueRecord: (count: number, yen: number) => void;
 }
 
+const DEFAULT_OWNED_IDS = ['buddy_chick', 'bg_cream'];
+const DEFAULT_SELECTION: AvatarSelection = {
+  buddyId: 'buddy_chick',
+  accessoryId: null,
+  snackId: null,
+  bgId: 'bg_cream',
+};
+
 const AvatarContext = createContext<AvatarContextValue | undefined>(undefined);
 
 export const AvatarProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // 初期所持：めばえちゃん・きなり背景
-  const [ownedIds, setOwnedIds] = useState<string[]>(['buddy_chick', 'bg_cream']);
-  const [selection, setSelection] = useState<AvatarSelection>({
-    buddyId: 'buddy_chick',
-    accessoryId: null,
-    snackId: null,
-    bgId: 'bg_cream',
-  });
-
-  // 救済・節約実績（フェーズ2で投稿・レスキュー完了時に加算）
+  const [uid, setUid] = useState<string | null>(null);
+  const [ownedIds, setOwnedIds] = useState<string[]>(DEFAULT_OWNED_IDS);
+  const [selection, setSelection] = useState<AvatarSelection>(DEFAULT_SELECTION);
   const [rescuedCount, setRescuedCount] = useState<number>(0);
   const [savedYen, setSavedYen] = useState<number>(0);
+
+  // 最新の状態を保持して部分更新時にズレないようにする
+  const latestStateRef = useRef({
+    ownedIds: DEFAULT_OWNED_IDS,
+    selection: DEFAULT_SELECTION,
+    rescuedCount: 0,
+    savedYen: 0,
+  });
+
+  useEffect(() => {
+    latestStateRef.current = { ownedIds, selection, rescuedCount, savedYen };
+  }, [ownedIds, selection, rescuedCount, savedYen]);
+
+  // Firestore へ保存する共通関数（{ merge: true } で ecoPoints を消さずに保存）
+  const persistAvatarData = async (
+    targetUid: string,
+    nextData: {
+      ownedIds: string[];
+      selection: AvatarSelection;
+      rescuedCount: number;
+      savedYen: number;
+    }
+  ) => {
+    try {
+      await setDoc(
+        doc(db, 'users', targetUid),
+        {
+          avatar: {
+            ownedIds: nextData.ownedIds,
+            selection: {
+              buddyId: nextData.selection.buddyId ?? 'buddy_chick',
+              accessoryId: nextData.selection.accessoryId ?? null,
+              snackId: nextData.selection.snackId ?? null,
+              bgId: nextData.selection.bgId ?? 'bg_cream',
+            },
+            rescuedCount: nextData.rescuedCount,
+            savedYen: nextData.savedYen,
+          },
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error('Failed to save avatar data:', error);
+    }
+  };
+
+  // ログイン状態と Firestore の avatar データを同期
+  useEffect(() => {
+    let unsubscribeSnapshot: (() => void) | undefined;
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        try {
+          await signInAnonymously(auth);
+        } catch (error) {
+          console.error('Anonymous sign-in error in AvatarContext:', error);
+        }
+        return;
+      }
+
+      setUid(user.uid);
+      const userDocRef = doc(db, 'users', user.uid);
+
+      unsubscribeSnapshot = onSnapshot(
+        userDocRef,
+        (snapshot) => {
+          const data = snapshot.data();
+          if (data?.avatar) {
+            const loadedOwned = Array.isArray(data.avatar.ownedIds)
+              ? data.avatar.ownedIds
+              : DEFAULT_OWNED_IDS;
+            const loadedSelection: AvatarSelection = {
+              buddyId: data.avatar.selection?.buddyId ?? 'buddy_chick',
+              accessoryId: data.avatar.selection?.accessoryId ?? null,
+              snackId: data.avatar.selection?.snackId ?? null,
+              bgId: data.avatar.selection?.bgId ?? 'bg_cream',
+            };
+            const loadedRescued = typeof data.avatar.rescuedCount === 'number' ? data.avatar.rescuedCount : 0;
+            const loadedSavedYen = typeof data.avatar.savedYen === 'number' ? data.avatar.savedYen : 0;
+
+            setOwnedIds(loadedOwned);
+            setSelection(loadedSelection);
+            setRescuedCount(loadedRescued);
+            setSavedYen(loadedSavedYen);
+          } else {
+            // 初回アクセス時は初期アバターデータを Firestore に作成
+            persistAvatarData(user.uid, latestStateRef.current);
+          }
+        },
+        (error) => {
+          console.error('Error listening to avatar data:', error);
+        }
+      );
+    });
+
+    return () => {
+      unsubscribeAuth();
+      if (unsubscribeSnapshot) unsubscribeSnapshot();
+    };
+  }, []);
 
   const isOwned = (itemId: string) => ownedIds.includes(itemId);
 
   const unlockItem = (itemId: string) => {
-    setOwnedIds((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
+    setOwnedIds((prev) => {
+      if (prev.includes(itemId)) return prev;
+      const nextOwned = [...prev, itemId];
+      if (uid) {
+        persistAvatarData(uid, { ...latestStateRef.current, ownedIds: nextOwned });
+      }
+      return nextOwned;
+    });
   };
 
   const selectItem = (item: AvatarItem) => {
     setSelection((prev) => {
+      let nextSelection: AvatarSelection;
       switch (item.category) {
         case 'buddy':
-          return { ...prev, buddyId: item.id };
+          nextSelection = { ...prev, buddyId: item.id };
+          break;
         case 'accessory':
-          return { ...prev, accessoryId: prev.accessoryId === item.id ? null : item.id };
+          nextSelection = { ...prev, accessoryId: prev.accessoryId === item.id ? null : item.id };
+          break;
         case 'snack':
-          return { ...prev, snackId: prev.snackId === item.id ? null : item.id };
+          nextSelection = { ...prev, snackId: prev.snackId === item.id ? null : item.id };
+          break;
         case 'bg':
-          return { ...prev, bgId: item.id };
+          nextSelection = { ...prev, bgId: item.id };
+          break;
       }
+      if (uid) {
+        persistAvatarData(uid, { ...latestStateRef.current, selection: nextSelection });
+      }
+      return nextSelection;
     });
   };
 
   const clearCategory = (category: 'accessory' | 'snack') => {
-    setSelection((prev) => ({
-      ...prev,
-      ...(category === 'accessory' ? { accessoryId: null } : { snackId: null }),
-    }));
+    setSelection((prev) => {
+      const nextSelection: AvatarSelection = {
+        ...prev,
+        ...(category === 'accessory' ? { accessoryId: null } : { snackId: null }),
+      };
+      if (uid) {
+        persistAvatarData(uid, { ...latestStateRef.current, selection: nextSelection });
+      }
+      return nextSelection;
+    });
   };
 
   const addRescueRecord = (count: number, yen: number) => {
-    setRescuedCount((prev) => prev + Math.max(0, count));
-    setSavedYen((prev) => prev + Math.max(0, yen));
+    const nextRescued = latestStateRef.current.rescuedCount + Math.max(0, count);
+    const nextSavedYen = latestStateRef.current.savedYen + Math.max(0, yen);
+    setRescuedCount(nextRescued);
+    setSavedYen(nextSavedYen);
+    if (uid) {
+      persistAvatarData(uid, {
+        ...latestStateRef.current,
+        rescuedCount: nextRescued,
+        savedYen: nextSavedYen,
+      });
+    }
   };
 
   const value = useMemo(
