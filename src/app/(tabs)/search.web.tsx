@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 
-import { addDoc, collection, onSnapshot } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { db } from '../../../firebaseConfig';
 
 import 'leaflet/dist/leaflet.css';
@@ -29,6 +29,7 @@ type Post = {
   discountPrice: number;
   discountRate: number;
   postedAt: string;
+  description?: string;
   latitude?: number;
   longitude?: number;
 };
@@ -37,6 +38,8 @@ export default function SearchScreen() {
   const [MapComponent, setMapComponent] = useState<any>(null);
   const [selectedStore, setSelectedStore] = useState<Store | null>(null);
   const [screen, setScreen] = useState<'map' | 'form'>('map');
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [isPickingLocation, setIsPickingLocation] = useState(false);
   const [unregisteredLocation, setUnregisteredLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -114,6 +117,7 @@ export default function SearchScreen() {
   }, [originalPrice, discountPrice]);
 
   const openPostForm = (store: Store) => {
+    setEditingPostId(null);
     setSelectedStore(store);
     setUnregisteredLocation(null);
     setShowPreviewMessage(false);
@@ -127,12 +131,47 @@ export default function SearchScreen() {
   };
 
   const openUnregisteredPostForm = (latitude: number, longitude: number) => {
+    setEditingPostId(null);
     setSelectedStore(null);
     setUnregisteredLocation({ latitude, longitude });
     setIsPickingLocation(false);
     setShowPreviewMessage(false);
     setSaveMessage('');
     setScreen('form');
+  };
+
+  const openEditPostForm = (post: Post) => {
+    setEditingPostId(post.id);
+    setSelectedStore(post.storeId ? stores.find((store) => store.id === post.storeId) ?? null : null);
+    setUnregisteredLocation(
+      post.storeId === null && post.latitude !== undefined && post.longitude !== undefined
+        ? { latitude: post.latitude, longitude: post.longitude }
+        : null
+    );
+    setProductName(post.productName ?? '');
+    setOriginalPrice(String(post.originalPrice ?? ''));
+    setDiscountPrice(String(post.discountPrice ?? ''));
+    setDescription(post.description ?? '');
+    setSaveMessage('');
+    setShowPreviewMessage(false);
+    setScreen('form');
+  };
+
+  const deletePost = async (post: Post) => {
+    const confirmed = window.confirm(`「${post.productName}」の投稿を削除しますか？この操作は取り消せません。`);
+    if (!confirmed) return;
+
+    setIsDeleting(true);
+    setSaveMessage('');
+    try {
+      await deleteDoc(doc(db, 'posts', post.id));
+      setSaveMessage('投稿を削除しました。');
+    } catch (error) {
+      console.error('投稿の削除に失敗しました:', error);
+      setSaveMessage('投稿を削除できませんでした。Firestoreの設定や通信状態をご確認ください。');
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const savePost = async () => {
@@ -148,28 +187,40 @@ export default function SearchScreen() {
     setIsSaving(true);
     setSaveMessage('');
     try {
-      await addDoc(collection(db, 'posts'), {
+      const postData = {
         storeId: selectedStore ? selectedStore.id : null,
         productName: productName.trim(),
         originalPrice: Number(originalPrice),
         discountPrice: Number(discountPrice),
         discountRate,
         description: description.trim(),
-        postedAt: new Date().toISOString(),
         ...(selectedStore ? {} : {
           latitude: unregisteredLocation!.latitude,
           longitude: unregisteredLocation!.longitude,
         }),
-      });
+      };
+
+      if (editingPostId) {
+        await updateDoc(doc(db, 'posts', editingPostId), {
+          ...postData,
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
+        await addDoc(collection(db, 'posts'), {
+          ...postData,
+          postedAt: new Date().toISOString(),
+        });
+      }
       setProductName('');
       setOriginalPrice('');
       setDiscountPrice('');
       setDescription('');
       setSelectedStore(null);
       setUnregisteredLocation(null);
+      setEditingPostId(null);
       setShowPreviewMessage(false);
       setScreen('map');
-      setSaveMessage('投稿を保存しました。');
+      setSaveMessage(editingPostId ? '投稿を更新しました。' : '投稿を保存しました。');
     } catch (error) {
       console.error('投稿の保存に失敗しました:', error);
       setSaveMessage('投稿を保存できませんでした。Firestoreの設定や通信状態をご確認ください。');
@@ -181,6 +232,11 @@ export default function SearchScreen() {
   const closePostForm = () => {
     // 地図コンポーネントはアンマウントせず非表示にするため、戻った際も地図の位置を保ちます。
     setScreen('map');
+    setEditingPostId(null);
+    setProductName('');
+    setOriginalPrice('');
+    setDiscountPrice('');
+    setDescription('');
     setShowPreviewMessage(false);
     setSelectedStore(null);
     setUnregisteredLocation(null);
@@ -240,7 +296,7 @@ export default function SearchScreen() {
           <Text style={{ color: '#805A16', marginBottom: 8 }}>地図上の投稿したい場所をタップしてください。</Text>
         ) : null}
         {saveMessage ? (
-          <Text style={{ color: saveMessage.includes('保存しました') ? '#287A3B' : '#B34B42', marginBottom: 8 }}>{saveMessage}</Text>
+          <Text style={{ color: saveMessage.includes('しました') ? '#287A3B' : '#B34B42', marginBottom: 8 }}>{saveMessage}</Text>
         ) : null}
 
         <View style={{ flex: 1, minHeight: 400 }}>
@@ -289,6 +345,14 @@ export default function SearchScreen() {
                             <Text style={{ color: '#E05252', fontWeight: 'bold' }}>
                               {post.discountRate}% OFF
                             </Text>
+                            <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                              <Pressable onPress={() => openEditPostForm(post)} style={{ backgroundColor: '#EAF4E9', paddingVertical: 7, paddingHorizontal: 12, borderRadius: 7 }}>
+                                <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
+                              </Pressable>
+                              <Pressable onPress={() => deletePost(post)} disabled={isDeleting} style={{ backgroundColor: '#FCE9E7', paddingVertical: 7, paddingHorizontal: 12, borderRadius: 7, opacity: isDeleting ? 0.5 : 1 }}>
+                                <Text style={{ color: '#B34B42', fontWeight: 'bold' }}>削除</Text>
+                              </Pressable>
+                            </View>
                           </View>
                         ))
                       )}
@@ -338,6 +402,14 @@ export default function SearchScreen() {
                       <Text style={{ color: '#E05252', fontWeight: 'bold' }}>
                         {post.discountRate}% OFF
                       </Text>
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                        <Pressable onPress={() => openEditPostForm(post)} style={{ backgroundColor: '#EAF4E9', paddingVertical: 7, paddingHorizontal: 12, borderRadius: 7 }}>
+                          <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
+                        </Pressable>
+                        <Pressable onPress={() => deletePost(post)} disabled={isDeleting} style={{ backgroundColor: '#FCE9E7', paddingVertical: 7, paddingHorizontal: 12, borderRadius: 7, opacity: isDeleting ? 0.5 : 1 }}>
+                          <Text style={{ color: '#B34B42', fontWeight: 'bold' }}>削除</Text>
+                        </Pressable>
+                      </View>
                     </View>
                   </Popup>
                 </CircleMarker>
@@ -367,7 +439,7 @@ export default function SearchScreen() {
           }}
         >
           <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#243024' }}>
-            商品を投稿
+            {editingPostId ? '投稿を編集' : '商品を投稿'}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -380,7 +452,7 @@ export default function SearchScreen() {
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 36, gap: 15 }}>
+        <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 120, gap: 15 }}>
           <View style={{ backgroundColor: '#EAF4E9', borderRadius: 10, padding: 13, gap: 5 }}>
             <Text style={{ color: '#287A3B', fontSize: 12, fontWeight: 'bold' }}>投稿先の店舗</Text>
             <Text style={{ color: '#243024', fontSize: 16, fontWeight: 'bold' }}>
@@ -466,7 +538,7 @@ export default function SearchScreen() {
             }}
           >
             <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 16 }}>
-              {isSaving ? '投稿中...' : '投稿する'}
+              {isSaving ? (editingPostId ? '更新中...' : '投稿中...') : (editingPostId ? '変更を保存' : '投稿する')}
             </Text>
           </Pressable>
 
@@ -481,7 +553,7 @@ export default function SearchScreen() {
             </View>
           ) : null}
           {saveMessage ? (
-            <Text style={{ color: saveMessage.includes('保存しました') ? '#287A3B' : '#B34B42' }}>{saveMessage}</Text>
+            <Text style={{ color: saveMessage.includes('しました') ? '#287A3B' : '#B34B42' }}>{saveMessage}</Text>
           ) : null}
         </ScrollView>
       </View>
