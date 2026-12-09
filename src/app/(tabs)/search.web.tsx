@@ -363,53 +363,27 @@ export default function SearchScreen() {
 
     const { useMapEvents, useMap } = MapComponent;
 
-    const ZoomButtons = () => {
+    const ZoomControlPositioner = () => {
       const map = useMap();
-      const buttonStyle = {
-        width: 38,
-        height: 38,
-        backgroundColor: '#FFFFFF',
-        alignItems: 'center' as const,
-        justifyContent: 'center' as const,
-        borderWidth: 1,
-        borderColor: '#C8D0C8',
-      };
 
-      return (
-        <View
-          onClick={(event: any) => event.stopPropagation()}
-          style={{
-            position: 'absolute',
-            left: 22,
-            bottom: 114,
-            zIndex: 1000,
-            elevation: 6,
-            borderRadius: 8,
-            overflow: 'hidden',
-            shadowColor: '#000000',
-            shadowOffset: { width: 0, height: 2 },
-            shadowOpacity: 0.2,
-            shadowRadius: 4,
-          }}
-        >
-          <Pressable
-            onPress={() => map.zoomIn()}
-            accessibilityRole="button"
-            accessibilityLabel="地図を拡大"
-            style={buttonStyle}
-          >
-            <Text style={{ fontSize: 25, lineHeight: 29, color: '#263326', fontWeight: 'bold' }}>+</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => map.zoomOut()}
-            accessibilityRole="button"
-            accessibilityLabel="地図を縮小"
-            style={{ ...buttonStyle, borderTopWidth: 0 }}
-          >
-            <Text style={{ fontSize: 25, lineHeight: 29, color: '#263326', fontWeight: 'bold' }}>−</Text>
-          </Pressable>
-        </View>
-      );
+      useEffect(() => {
+        // Leaflet標準のズームコントロールを左端・下から114pxの位置へ移動します。
+        const mapContainer = map.getContainer();
+        const controlPosition = mapContainer.querySelector(
+          '.leaflet-top.leaflet-left'
+        ) as HTMLElement | null;
+        const zoomControl = map.zoomControl?.getContainer() as HTMLElement | undefined;
+
+        if (!controlPosition || !zoomControl) return;
+
+        controlPosition.style.top = 'auto';
+        controlPosition.style.bottom = '114px';
+        controlPosition.style.left = '22px';
+        controlPosition.style.right = 'auto';
+        zoomControl.style.margin = '0';
+      }, [map]);
+
+      return null;
     };
 
     const MapClickHandler = ({ onSelect }: { onSelect: (latitude: number, longitude: number) => void }) => {
@@ -431,7 +405,7 @@ export default function SearchScreen() {
       return null;
     };
 
-    return { MapClickHandler, MapCenterUpdater, ZoomButtons };
+    return { MapClickHandler, MapCenterUpdater, ZoomControlPositioner };
   }, [MapComponent]);
 
   if (!MapComponent) {
@@ -444,7 +418,7 @@ export default function SearchScreen() {
   }
 
   const { MapContainer, TileLayer, CircleMarker, Popup } = MapComponent;
-  const { MapClickHandler, MapCenterUpdater, ZoomButtons } = mapHelpers!;
+  const { MapClickHandler, MapCenterUpdater, ZoomControlPositioner } = mapHelpers!;
 
   const center: [number, number] = [35.1709, 136.8815];
 
@@ -571,7 +545,7 @@ export default function SearchScreen() {
           <MapContainer
             center={center}
             zoom={13}
-            zoomControl={false}
+            zoomControl={true}
             minZoom={2}
             maxZoom={19}
             maxBounds={[[-85, -180], [85, 180]]}
@@ -579,7 +553,7 @@ export default function SearchScreen() {
             style={{ height: '100%', width: '100%' }}
           >
             <MapCenterUpdater location={mapFocus} />
-            <ZoomButtons />
+            <ZoomControlPositioner />
             {isPickingLocation ? (
               <MapClickHandler onSelect={openUnregisteredPostForm} />
             ) : null}
