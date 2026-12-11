@@ -1,58 +1,281 @@
+import { useEffect, useMemo, useState } from 'react';
 
 import {
+  ActivityIndicator,
   Image,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  View,
+  View
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db } from '../../../firebaseConfig';
+
+type Store = {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+}
+
+type Post = {
+  id: string;
+  storeId: string | null;
+  productName: string;
+  originalPrice: number;
+  discountPrice: number;
+  discountRate: number;
+  postedAt: string;
+  description: string;
+  image: string;
+  latitude: number;
+  longitude: number;
+};
+
+const MAX_DISTANCE_KM = 5;
+
+const DEFALT_FOOD_IMAGE = 
+'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600';
+
+function getDistanceKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const earthRadiusKm = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = 
+    Math.sin(dLat /2)**2 +
+    Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+  return 2 * earthRadiusKm * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+function formatDistance(km: number): string{
+  if(km < 1 ) {
+    return '約${Math.max(10, Math.rount(km * 1000))}m';
+  }
+  return '約${km.toFixed(1)}km';
+}
 // 仮の商品データ
-const posts = [
-  {
-    id: '1',
-    name: 'お弁当',
-    price: '298円',
-    originalPrice: '498円',
-    store: 'スーパーA',
-    discount: '40% OFF',
-    image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600',
-  },
-  {
-    id: '2',
-    name: '焼きたてパンセット',
-    price: '150円',
-    originalPrice: '300円',
-    store: 'パン屋B',
-    discount: '50% OFF',
-    image: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=600',
-  },
-  {
-    id: '3',
-    name: '新鮮野菜セット',
-    price: '200円',
-    originalPrice: '350円',
-    store: 'スーパーC',
-    discount: '43% OFF',
-    image: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600',
-  },
-];
+// const posts = [
+//   {
+//     id: '1',
+//     name: 'お弁当',
+//     price: '298円',
+//     originalPrice: '498円',
+//     store: 'スーパーA',
+//     discount: '40% OFF',
+//     image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600',
+//   },
+//   {
+//     id: '2',
+//     name: '焼きたてパンセット',
+//     price: '150円',
+//     originalPrice: '300円',
+//     store: 'パン屋B',
+//     discount: '50% OFF',
+//     image: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=600',
+//   },
+//   {
+//     id: '3',
+//     name: '新鮮野菜セット',
+//     price: '200円',
+//     originalPrice: '350円',
+//     store: 'スーパーC',
+//     discount: '43% OFF',
+//     image: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600',
+//   },
+// ];
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const topInset = Platform.OS === 'web' ? 0 : insets.top;
   const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
-  
+
+  const [stores, setStores] = useState<Store[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [currentLocation, setCurrentLocation] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+  const [isGettingLocation, setIsGettingLocation] = useState(false);
+  const [locationMessage, setLocationMessage] = useState('');
+
+  useEffect(() => {
+    let loadedStores = false;
+    let loadedPosts = false;
+
+    const markLoadedIfReady = () => {
+      if (loadedStores && loadedPosts) {
+        setIsLoading(false);
+      }
+    };
+
+    const unsubscribeStores = onSnapshot(
+      collection(db, 'stores'),
+      (snapshot) => {
+        const storeList = snapshot.docs.map((document) => ({
+          ...(document.data() as Omit<Store, 'id'>),
+          id: document.id,
+        }));
+        setStores(storeList);
+        loadedStores = true;
+        markLoadedIfReady();
+      },
+      (error) => {
+        console.error('店舗情報の取得エラー:', error);
+        loadedStores = true;
+        markLoadedIfReady();
+      }
+    );
+
+    const unsubscribePosts = onSnapshot(
+      collection(db, 'posts'),
+      (snapshot) => {
+        const postList = snapshot.docs.map((document) => ({
+          ...(document.data() as Omit<Post, 'id'>),
+          id: document.id,
+        }));
+        setPosts(postList);
+        loadedPosts = true;
+        markLoadedIfReady();
+      },
+      (error) => {
+        console.error('商品情報の取得エラー:', error);
+        loadedPosts = true;
+        markLoadedIfReady();
+      }
+    );
+
+    return () => {
+      unsubscribeStores();
+      unsubscribePosts();
+    };
+  }, []);
+
+  const handleGetCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationMessage('この環境では位置情報を取得できません。');
+      return;
+    }
+
+    setIsGettingLocation(true);
+    setLocationMessage('現在地を取得しています...');
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const location = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        };
+        setCurrentLocation(location);
+        setLocationMessage('現在地をもとに5km圏内のお店の割引情報を表示しています');
+        setIsGettingLocation(false);
+      },
+      (error) => {
+        console.error('現在地の取得に失敗:', error);
+        if(error.code === error.PERMISSION_DENIED){
+          setLocationMessage('位置情報の利用が許可されていません。ブラウザの設定をご確認ください')
+        } else if(error.code === error.TIMEOUT){
+          setLocationMessage('現在地の取得がタイムアウトしました。もう一度お試しください。')
+        }else{
+          setLocationMessage('現在地を取得できませんでした。位置情報の設定や通信状態をご確認ください。')
+        }
+        setIsGettingLocation(false);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      }
+    );
+  };
+
+  useEffect(() => {
+    handleGetCurrentLocation();
+  }, []);
+
+  const nearbyDeals = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+
+    const enriched = posts
+      .map((post) => {
+        const store = post.storeId
+          ? stores.find((s) => s.id === post.storeId) ?? null
+          : null;
+
+        const lat =
+          typeof store?.latitude === 'number'
+            ? store.latitude
+            : typeof post.latitude === 'number'
+            ? post.latitude
+            : null;
+        const lng =
+          typeof store?.longitude === 'number'
+            ? store.longitude
+            : typeof post.longitude === 'number'
+            ? post.longitude
+            : null;
+
+        const distanceKm =
+          currentLocation && lat !== null && lng !== null
+            ? getDistanceKm(
+                currentLocation.latitude,
+                currentLocation.longitude,
+                lat,
+                lng
+              )
+            : null;
+
+        return {
+          post,
+          storeName: store?.name ?? '近くのお店・投稿',
+          distanceKm,
+        };
+      })
+      .filter(({ post, storeName }) => {
+        if (!query) return true;
+        const target = `${post.productName ?? ''} ${post.description ?? ''} ${storeName}`.toLocaleLowerCase();
+        return target.includes(query);
+      });
+
+    if (currentLocation) {
+      return enriched.sort((a, b) => {
+        if (a.distanceKm === null && b.distanceKm === null) return 0;
+        if (a.distanceKm === null) return 1;
+        if (b.distanceKm === null) return -1;
+        return a.distanceKm - b.distanceKm;
+      });
+    }
+
+    return enriched.sort((a, b) =>
+      (b.post.postedAt ?? '').localeCompare(a.post.postedAt ?? '')
+    );
+  }, [posts, stores, currentLocation, searchQuery]);
+
+
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView showsVerticalScrollIndicator={false}
+      contentContainerStyle={{
+        paddingBottom: 96 + bottomInset,
+      }}>
 
         {/* ヘッダー */}
-        <View style={styles.header}>
+        <View style={[styles.header, {paddingTop: Math.max(topInset + 20, 36) }]}>
           <Text style={styles.appName}>食品ロス削減アプリ</Text>
           <Text style={styles.subtitle}>
             お得に買って、食品ロスを減らそう！
@@ -64,6 +287,8 @@ export default function HomeScreen() {
           <Text style={styles.searchIcon}>🔍</Text>
           <TextInput
             style={styles.searchInput}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
             placeholder="商品やお店を検索"
             placeholderTextColor="#999"
           />
@@ -71,55 +296,80 @@ export default function HomeScreen() {
 
         {/* メインメッセージ */}
         <View style={styles.banner}>
-          <Text style={styles.bannerTitle}>
-            今日のお得を見つけよう！
-          </Text>
+          <View style = {styles.bannerTopRow}>
+            <Text style={styles.bannerTitle}>
+              近くのお得を見つけよう！
+            </Text>
+            <Pressable
+              onPress={handleGetCurrentLocation}
+              disabled={isGettingLocation}
+              style={styles.locationBtn}
+              >
+                <Text style={styles.locationBtnText}>
+                  {isGettingLocation ? '取得中...' : '📍現在地更新'}
+                </Text>
+            </Pressable>
+          </View>
           <Text style={styles.bannerText}>
             近くのお店の割引情報をチェック
           </Text>
         </View>
 
-        {/* 投稿一覧 */}
+{/* 近くのお店の割引情報一覧 */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>新着のお得情報</Text>
+          <Text style={styles.sectionTitle}>近くのお店の割引情報</Text>
 
-          {posts.map((post) => (
-            <TouchableOpacity
-              key={post.id}
-              style={styles.postCard}
-              activeOpacity={0.8}
-            >
-              <Image
-                source={{ uri: post.image }}
-                style={styles.postImage}
-              />
+          {isLoading ? (
+            <View style={styles.emptyCard}>
+              <ActivityIndicator color="#2E7D32" />
+              <Text style={styles.emptyText}>割引情報を読み込んでいます...</Text>
+            </View>
+          ) : nearbyDeals.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyText}>
+                表示できる割引情報がまだありません。
+              </Text>
+            </View>
+          ) : (
+            nearbyDeals.map(({ post, storeName, distanceKm }) => (
+              <TouchableOpacity
+                key={post.id}
+                style={styles.postCard}
+                activeOpacity={0.8}
+              >
+                <Image
+                  source={{ uri: post.image || DEFALT_FOOD_IMAGE }}
+                  style={styles.postImage}
+                />
 
-              <View style={styles.postInfo}>
-                <Text style={styles.discount}>
-                  {post.discount}
-                </Text>
-
-                <Text style={styles.productName}>
-                  {post.name}
-                </Text>
-
-                <Text style={styles.storeName}>
-                  📍 {post.store}
-                </Text>
-
-                <View style={styles.priceRow}>
-                  <Text style={styles.price}>
-                    {post.price}
+                <View style={styles.postInfo}>
+                  <Text style={styles.discount}>
+                    {post.discountRate ? `${post.discountRate}% OFF` : '割引中'}
                   </Text>
-                  <Text style={styles.originalPrice}>
-                    {post.originalPrice}
+
+                  <Text style={styles.productName}>{post.productName}</Text>
+
+                  <Text style={styles.storeName}>
+                    📍 {storeName}
+                    {distanceKm !== null ? `（${formatDistance(distanceKm)}）` : ''}
                   </Text>
+
+                  <View style={styles.priceRow}>
+                    <Text style={styles.price}>
+                      {Number(post.discountPrice ?? 0).toLocaleString()}円
+                    </Text>
+                    {post.originalPrice ? (
+                      <Text style={styles.originalPrice}>
+                        {Number(post.originalPrice).toLocaleString()}円
+                      </Text>
+                    ) : null}
+                  </View>
                 </View>
-              </View>
-            </TouchableOpacity>
-          ))}
+              </TouchableOpacity>
+            ))
+          )}
         </View>
-
+        
         <Text style={styles.footer}>
           みんなで食品ロスを減らしましょう！
         </Text>
@@ -171,15 +421,35 @@ const styles = StyleSheet.create({
     padding: 20,
     borderRadius: 16,
   },
+  bannerTopRow:{
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   bannerTitle: {
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: 'bold',
     color: '#2E7D32',
+    flex: 1,
   },
   bannerText: {
     fontSize: 13,
     color: '#527052',
     marginTop: 8,
+  },
+  locationBtn:{
+    backgroundColor:'#FFFFFF',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#C5E1B9',
+  },
+  locationBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2E7D32',
   },
   section: {
     paddingHorizontal: 20,
@@ -189,6 +459,18 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#333',
     marginBottom: 15,
+  },
+  emptyCard:{
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding:20,
+    alignItems: 'center',
+    gap:8,
+  },
+  emptyText:{
+    fontSize:13,
+    color: '#666',
+    textAlign: 'center',
   },
   postCard: {
     flexDirection: 'row',
