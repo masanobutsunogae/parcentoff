@@ -41,6 +41,7 @@ type PostComment = {
   id: string;
   text: string;
   createdAt: string;
+  authorId?: string;
 };
 
 type Post = {
@@ -59,7 +60,7 @@ type Post = {
 };
 
 export default function SearchScreen() {
-  const { addPoints } = usePoints();
+  const { addPoints, spendPoints } = usePoints();
   const [MapComponent, setMapComponent] = useState<any>(null);
   const [selectedStore, setSelectedStore] = useState<Store | null>(null);
   const [screen, setScreen] = useState<'map' | 'form'>('map');
@@ -74,12 +75,19 @@ export default function SearchScreen() {
     const trimmed = commentText.trim();
     if (!trimmed || !activeCommentPost) return;
 
+    const currentUid = uid ?? auth.currentUser?.uid;
+    if (!currentUid) {
+      window.alert('ユーザー情報を取得できませんでした。少し待ってから再度お試しください。');
+      return;
+    }
+
     setIsSendingComment(true);
     try {
       const newComment: PostComment = {
         id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         text: trimmed,
         createdAt: new Date().toISOString(),
+        authorId: currentUid,
       };
 
       await updateDoc(doc(db, 'posts', activeCommentPost.id), {
@@ -88,7 +96,7 @@ export default function SearchScreen() {
 
       setCommentText('');
       addPoints(50); // コメント協力で50pt付与
-      setSaveMessage('コメントを投稿しました！（+50 エコポイント獲得）');
+      //setSaveMessage('コメントを投稿しました！（+50 エコポイント獲得）');
 
     } catch (error) {
       console.error('コメントの送信に失敗しました:', error);
@@ -96,6 +104,25 @@ export default function SearchScreen() {
     } finally {
       setIsSendingComment(false);
     }
+  };
+  const handleDeleteComment = async (comment: PostComment) => {
+    const currentUid = uid ?? auth.currentUser?.uid;
+    if (!activeCommentPost || !currentUid || comment.authorId !== currentUid) {
+      return;
+    }
+
+    const confirmed = window.confirm('このコメントを削除しますか？');
+    if (!confirmed) return;
+try {
+      await updateDoc(doc(db, 'posts', activeCommentPost.id), {
+        comments: arrayRemove(comment),
+      });
+      spendPoints(50); // コメント削除で50ポイント減算
+    } catch (error) {
+      console.error('コメントの削除に失敗しました:', error);
+      window.alert('コメントを削除できませんでした。通信状態をご確認ください。');
+    }
+
   };
 
   const formatCommentTime = (isoString: string) => {
@@ -1273,44 +1300,68 @@ export default function SearchScreen() {
                 <Text style={{ fontSize: 24, color: '#526052' }}>×</Text>
               </Pressable>
             </View>
-
-            {/* コメント一覧 */}
+{/* コメント一覧 */}
             <ScrollView
               style={{ maxHeight: 240, backgroundColor: '#F7F9F5', borderRadius: 10, padding: 10 }}
               contentContainerStyle={{ gap: 8 }}
             >
               {activeCommentPost?.comments && activeCommentPost.comments.length > 0 ? (
-                activeCommentPost.comments.map((comment) => (
-                  <View
-                    key={comment.id}
-                    style={{
-                      backgroundColor: '#FFFFFF',
-                      borderRadius: 8,
-                      padding: 10,
-                      borderWidth: 1,
-                      borderColor: '#E3E8E1',
-                      gap: 4,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                      <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#526052' }}>
-                        匿名ユーザー
-                      </Text>
-                      <Text style={{ fontSize: 11, color: '#899389' }}>
-                        {formatCommentTime(comment.createdAt)}
+                activeCommentPost.comments.map((comment) => {
+                  const isMyComment =
+                    Boolean(comment.authorId) &&
+                    comment.authorId === (uid ?? auth.currentUser?.uid);
+
+                  return (
+                    <View
+                      key={comment.id}
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        borderRadius: 8,
+                        padding: 10,
+                        borderWidth: 1,
+                        borderColor: '#E3E8E1',
+                        gap: 4,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#526052' }}>
+                          {isMyComment ? '匿名ユーザー（自分）' : '匿名ユーザー'}
+                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <Text style={{ fontSize: 11, color: '#899389' }}>
+                            {formatCommentTime(comment.createdAt)}
+                          </Text>
+                          {isMyComment ? (
+                            <Pressable
+                              onPress={() => handleDeleteComment(comment)}
+                              hitSlop={6}
+                              style={{
+                                backgroundColor: '#FCE9E7',
+                                paddingHorizontal: 7,
+                                paddingVertical: 2,
+                                borderRadius: 5,
+                              }}
+                            >
+                              <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#B34B42' }}>
+                                削除
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      </View>
+                      <Text style={{ fontSize: 14, color: '#243024', lineHeight: 20 }}>
+                        {comment.text}
                       </Text>
                     </View>
-                    <Text style={{ fontSize: 14, color: '#243024', lineHeight: 20 }}>
-                      {comment.text}
-                    </Text>
-                  </View>
-                ))
+                  );
+                })
               ) : (
                 <Text style={{ color: '#687468', fontSize: 13, textAlign: 'center', paddingVertical: 20 }}>
                   まだコメントはありません。{'\n'}お店に行った状況をシェアしてみましょう！
                 </Text>
               )}
             </ScrollView>
+            
 
             {/* かんたん定型ボタン */}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
