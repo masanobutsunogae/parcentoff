@@ -690,7 +690,7 @@ export default function SearchScreen() {
                   const location = getPostLocation(post);
                   return (
                     <Pressable key={post.id} disabled={!location} onPress={() => location && moveToLocation(location)} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EEF1EC', opacity: location ? 1 : 0.5 }}>
-                      {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: '100%', height: 90, borderRadius: 7, marginBottom: 5 }} resizeMode="cover" /> : null}
+                      {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 88, height: 64, borderRadius: 7, marginBottom: 5 }} resizeMode="cover" /> : null}
                       <Text style={{ color: '#243024', fontWeight: 'bold' }}>{post.productName}</Text>
                       <Text style={{ color: '#687468', fontSize: 12 }}>{store?.name ?? '店舗未登録'} ・ {post.discountPrice.toLocaleString()}円（{post.discountRate}% OFF）</Text>
                       {!location ? <Text style={{ color: '#A16A22', fontSize: 11 }}>位置情報がないため地図に移動できません</Text> : null}
@@ -838,7 +838,7 @@ export default function SearchScreen() {
                         </Pressable>
                       </View>
                       {storeImageUrls[store.id] ? (
-                        <Image source={{ uri: storeImageUrls[store.id] }} style={{ width: 220, height: 125, borderRadius: 7 }} resizeMode="cover" />
+                        <Image source={{ uri: storeImageUrls[store.id] }} style={{ width: 160, height: 90, borderRadius: 7 }} resizeMode="cover" />
                       ) : null}
                       <Text style={{ fontWeight: 'bold', fontSize: 16 }}>{store.name}</Text>
                       <Text>{store.address}</Text>
@@ -849,7 +849,7 @@ export default function SearchScreen() {
                       ) : (
                         storePosts.map((post) => (
                           <View key={post.id} style={{ gap: 3, marginBottom: 6 }}>
-                            {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 190, height: 110, borderRadius: 7 }} resizeMode="cover" /> : null}
+                            {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 130, height: 78, borderRadius: 7 }} resizeMode="cover" /> : null}
                             <Text style={{ fontWeight: 'bold' }}>{post.productName}</Text>
                             <Text>通常価格：{post.originalPrice}円</Text>
                             <Text>値引き価格：{post.discountPrice}円</Text>
@@ -905,8 +905,8 @@ export default function SearchScreen() {
                   pathOptions={{ color: '#FFFFFF', fillColor: '#F39C35', fillOpacity: 1 }}
                 >
                   <Popup>
-                    <View style={{ gap: 3 }}>
-                      {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 190, height: 110, borderRadius: 7 }} resizeMode="cover" /> : null}
+                    <View style={{ width: 190, minWidth: 190, gap: 3, padding: 2 }}>
+                      {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 130, height: 78, borderRadius: 7 }} resizeMode="cover" /> : null}
                       <Text style={{ fontWeight: 'bold' }}>{post.productName}</Text>
                       <Text>店舗未登録の投稿</Text>
                       <Text>通常価格：{post.originalPrice}円</Text>
@@ -914,7 +914,7 @@ export default function SearchScreen() {
                       <Text style={{ color: '#E05252', fontWeight: 'bold' }}>
                         {post.discountRate}% OFF
                       </Text>
-                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
                         <Pressable onPress={() => openEditPostForm(post)} style={{ backgroundColor: '#EAF4E9', paddingVertical: 7, paddingHorizontal: 12, borderRadius: 7 }}>
                           <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
                         </Pressable>
@@ -1091,7 +1091,7 @@ export default function SearchScreen() {
             {(selectedImageUri || existingImageUrl) ? (
               <Image
                 source={{ uri: selectedImageUri ?? existingImageUrl! }}
-                style={{ width: '100%', height: 190, borderRadius: 8, backgroundColor: '#EEF2EC' }}
+                style={{ width: '100%', maxWidth: 300, height: 130, alignSelf: 'center', borderRadius: 8, backgroundColor: '#EEF2EC' }}
                 resizeMode="cover"
               />
             ) : (
