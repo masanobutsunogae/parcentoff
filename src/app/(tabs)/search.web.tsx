@@ -1,5 +1,4 @@
 import * as ImagePicker from 'expo-image-picker';
-import { onAuthStateChanged } from 'firebase/auth';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -12,11 +11,20 @@ import {
   View,
 } from 'react-native';
 
-import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
+import { onAuthStateChanged } from 'firebase/auth';
+import {
+  addDoc,
+  arrayRemove,
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { auth, db, storage } from '../../../firebaseConfig';
-import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
-import { db } from '../../../firebaseConfig';
 
 import 'leaflet/dist/leaflet.css';
 
@@ -73,6 +81,97 @@ export default function SearchScreen() {
   // Firestoreから取得した店舗・商品データ
   const [stores, setStores] = useState<Store[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [uid, setUid] = useState<string | null>(auth.currentUser?.uid ?? null);
+  const [favoriteStoreIds, setFavoriteStoreIds] = useState<string[]>([]);
+  const [storeImageUrls, setStoreImageUrls] = useState<Record<string, string>>({});
+
+  // ログイン状態とユーザーのお気に入り店舗を監視
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      setUid(user?.uid ?? null);
+      if (!user) setFavoriteStoreIds([]);
+    });
+    return unsubscribeAuth;
+  }, []);
+
+  useEffect(() => {
+    if (!uid) {
+      setFavoriteStoreIds([]);
+      return;
+    }
+
+    const unsubscribe = onSnapshot(
+      doc(db, 'users', uid),
+      (snapshot) => {
+        const data = snapshot.data();
+        setFavoriteStoreIds(
+          Array.isArray(data?.favoriteStoreIds) ? data.favoriteStoreIds : []
+        );
+      },
+      (error) => console.error('お気に入り店舗の取得エラー:', error)
+    );
+
+    return unsubscribe;
+  }, [uid]);
+
+  const isFavoriteStore = (storeId: string) => favoriteStoreIds.includes(storeId);
+
+  const toggleFavoriteStore = async (storeId: string) => {
+    if (!uid) {
+      window.alert('お気に入り機能を使うにはログインしてください。');
+      return;
+    }
+
+    try {
+      await setDoc(
+        doc(db, 'users', uid),
+        {
+          favoriteStoreIds: isFavoriteStore(storeId)
+            ? arrayRemove(storeId)
+            : arrayUnion(storeId),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error('お気に入り店舗の更新エラー:', error);
+      window.alert('お気に入りを更新できませんでした。');
+    }
+  };
+
+  // FirestoreのimageUrlがgs://形式でもHTTP形式でも表示できるようにする
+  useEffect(() => {
+    let active = true;
+
+    const resolveStoreImages = async () => {
+      const entries = await Promise.all(
+        stores
+          .filter((store) => !!store.imageUrl)
+          .map(async (store) => {
+            const imageUrl = store.imageUrl!;
+            try {
+              const resolvedUrl = imageUrl.startsWith('gs://')
+                ? await getDownloadURL(ref(storage, imageUrl))
+                : imageUrl;
+              return [store.id, resolvedUrl] as const;
+            } catch (error) {
+              console.error(`店舗画像の取得に失敗しました (${store.id}):`, error);
+              return [store.id, ''] as const;
+            }
+          })
+      );
+
+      if (active) {
+        setStoreImageUrls(
+          Object.fromEntries(entries.filter(([, url]) => Boolean(url)))
+        );
+      }
+    };
+
+    void resolveStoreImages();
+    return () => {
+      active = false;
+    };
+  }, [stores]);
 
   const [productName, setProductName] = useState('');
   const [originalPrice, setOriginalPrice] = useState('');
@@ -605,8 +704,8 @@ export default function SearchScreen() {
                       onPress={() => moveToLocation({ latitude: store.latitude, longitude: store.longitude })}
                       style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 8 }}
                     >
-                      {store.imageUrl ? (
-                        <Image source={{ uri: store.imageUrl }} style={{ width: 64, height: 52, borderRadius: 7 }} resizeMode="cover" />
+                      {storeImageUrls[store.id] ? (
+                        <Image source={{ uri: storeImageUrls[store.id] }} style={{ width: 64, height: 52, borderRadius: 7 }} resizeMode="cover" />
                       ) : null}
                       <View style={{ flex: 1 }}>
                         <Text style={{ color: '#243024', fontWeight: 'bold' }}>{store.name}</Text>
@@ -625,10 +724,6 @@ export default function SearchScreen() {
                       </Text>
                     </Pressable>
                   </View>
-                  <Pressable key={store.id} onPress={() => moveToLocation({ latitude: store.latitude, longitude: store.longitude })} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EEF1EC' }}>
-                    <Text style={{ color: '#243024', fontWeight: 'bold' }}>{store.name}</Text>
-                    <Text style={{ color: '#687468', fontSize: 12 }}>{store.address}</Text>
-                  </Pressable>
                 )) : <Text style={{ color: '#687468', paddingVertical: 8 }}>該当する店舗はありません。</Text>
               )}
             </View>
@@ -742,8 +837,8 @@ export default function SearchScreen() {
                           </Text>
                         </Pressable>
                       </View>
-                      {store.imageUrl ? (
-                        <Image source={{ uri: store.imageUrl }} style={{ width: 220, height: 125, borderRadius: 7 }} resizeMode="cover" />
+                      {storeImageUrls[store.id] ? (
+                        <Image source={{ uri: storeImageUrls[store.id] }} style={{ width: 220, height: 125, borderRadius: 7 }} resizeMode="cover" />
                       ) : null}
                       <Text style={{ fontWeight: 'bold', fontSize: 16 }}>{store.name}</Text>
                       <Text>{store.address}</Text>
