@@ -1,27 +1,97 @@
 //マイページ画面
 import { UserAvatarIcon } from '@/components/UserAvatarIcon';
-import { useAvatar } from '@/context/AvatarContext';
 import { usePoints } from '@/context/PointContext';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { onAuthStateChanged } from 'firebase/auth';
+import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { useEffect, useState } from 'react';
 import {
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { auth, db } from '../../../firebaseConfig';
 
 export default function MyPageScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { points } = usePoints();
-  const { rescuedCount, savedYen } = useAvatar();
+
+  const [uid, setUid] = useState<string | null>(null);
+  const [userName, setUserName] = useState('ユーザー名');
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [draftName, setDraftName] = useState('');
 
   const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
   const topInset = Platform.OS === 'web' ? 0 : insets.top;
+
+  // Firestoreから現在のユーザー名をリアルタイム取得
+  useEffect(() => {
+    let unsubSnap: (() => void) | undefined;
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (!user) return;
+      setUid(user.uid);
+
+      unsubSnap = onSnapshot(
+        doc(db, 'users', user.uid),
+        (snap) => {
+          const savedName = snap.data()?.displayName;
+          if (typeof savedName === 'string' && savedName.trim() !== '') {
+            setUserName(savedName);
+          }
+        },
+        (error) => {
+          console.error('ユーザー名取得エラー:', error);
+        }
+      );
+    });
+
+    return () => {
+      unsubAuth();
+      if (unsubSnap) unsubSnap();
+    };
+  }, []);
+
+  // 編集開始
+  const handleStartEdit = () => {
+    setDraftName(userName === 'ユーザー名' ? '' : userName);
+    setIsEditingName(true);
+  };
+
+  // Firestoreへユーザー名を保存
+  const handleSaveName = async () => {
+    const trimmed = draftName.trim();
+    if (!trimmed) {
+      setIsEditingName(false);
+      return;
+    }
+
+    setUserName(trimmed);
+    setIsEditingName(false);
+
+    const targetUid = uid ?? auth.currentUser?.uid;
+    if (!targetUid) return;
+
+    try {
+      await setDoc(
+        doc(db, 'users', targetUid),
+        {
+          displayName: trimmed,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error('ユーザー名保存エラー:', error);
+    }
+  };
 
   const menuItems = [
     { id: 'help', title: 'ヘルプ', icon: 'help-circle-outline', color: '#7ED321', bg: '#F4FCE3' },
@@ -46,7 +116,47 @@ export default function MyPageScreen() {
         <View style={styles.avatarContainer}>
           <UserAvatarIcon size={84} />
         </View>
-        <Text style={styles.userName}>ユーザー名</Text>
+
+        {/* ユーザー名表示＆インライン編集 */}
+        {isEditingName ? (
+          <View style={styles.editNameRow}>
+            <TextInput
+              value={draftName}
+              onChangeText={setDraftName}
+              placeholder="ユーザー名を入力"
+              maxLength={15}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleSaveName}
+              style={styles.nameInput}
+            />
+            <TouchableOpacity
+              style={styles.saveButton}
+              onPress={handleSaveName}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.saveButtonText}>保存</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.cancelButton}
+              onPress={() => setIsEditingName(false)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.cancelButtonText}>取消</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.nameDisplayRow}>
+            <Text style={styles.userName}>{userName}</Text>
+            <TouchableOpacity
+              style={styles.editIconButton}
+              onPress={handleStartEdit}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="pencil-outline" size={16} color="#666666" />
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* ポイント表示 */}
         <View style={styles.pointContainer}>
@@ -100,11 +210,62 @@ const styles = StyleSheet.create({
   avatarContainer: {
     marginBottom: 8,
   },
+  nameDisplayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
   userName: {
     fontSize: 20,
     fontWeight: 'bold',
     color: '#333333',
-    marginBottom: 4,
+  },
+  editIconButton: {
+    padding: 5,
+    borderRadius: 999,
+    backgroundColor: '#F2F4F0',
+  },
+  editNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  nameInput: {
+    borderWidth: 1.5,
+    borderColor: '#4A8B71',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    fontSize: 16,
+    color: '#333333',
+    backgroundColor: '#FFFFFF',
+    minWidth: 150,
+  },
+  saveButton: {
+    backgroundColor: '#4A8B71',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  saveButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: 'bold',
+  },
+  cancelButton: {
+    backgroundColor: '#EEEEEE',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  cancelButtonText: {
+    color: '#666666',
+    fontSize: 13,
+    fontWeight: '600',
   },
   pointContainer: {
     flexDirection: 'row',
@@ -124,35 +285,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
     color: '#D48800',
-  },
-  contributionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    width: '100%',
-    marginTop: 14,
-    backgroundColor: '#F6FAF7',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  contributionBox: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  divider: {
-    width: 1,
-    height: 28,
-    backgroundColor: '#DCE8DF',
-  },
-  contributionTitle: {
-    fontSize: 12,
-    color: '#52796F',
-  },
-  contributionNumber: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#2F5D50',
-    marginTop: 2,
   },
   menuGrid: {
     flexDirection: 'row',
