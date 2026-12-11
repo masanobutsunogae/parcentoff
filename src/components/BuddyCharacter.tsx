@@ -228,50 +228,51 @@ export const BuddyCharacter: React.FC<BuddyCharacterProps> = ({
   const s = (v: number) => v * scale;
   const borderW = Math.max(1.2, s(1.8));
 
-  // 雑貨ごとのフィット位置
+  // 雑貨ごとのフィット位置（体のラインに自然に馴染ませる）
   const getAccessoryPlacement = () => {
     if (!accessoryId) return null;
     const isRabbit = buddyId === 'buddy_rabbit';
     const isCat = buddyId === 'buddy_cat';
 
     switch (accessoryId) {
-      case 'acc_apron': // 王冠
+      case 'acc_apron': // 王冠ブローチ（頭頂の輪郭に少し重ねてフィット）
         return {
           containerStyle: {
-            top: isRabbit ? s(19) : s(9),
+            top: isRabbit ? s(24) : s(17),
             alignSelf: 'center' as const,
           },
-          fontSize: s(28),
+          fontSize: s(24),
         };
-      case 'acc_ribbon': // リボン（耳の根元にぴったり）
+      case 'acc_ribbon': // リボン（耳の根元〜頭のカーブにぴったり沿わせる）
         return {
           containerStyle: {
-            top: isRabbit ? s(27) : isCat ? s(25) : s(26),
-            left: isRabbit ? s(20) : s(24),
-            transform: [{ rotate: '-18deg' }],
+            top: isRabbit ? s(31) : isCat ? s(29) : s(30),
+            left: isRabbit ? s(24) : s(26),
+            transform: [{ rotate: '-22deg' }],
           },
-          fontSize: s(25),
+          fontSize: s(22),
         };
-      case 'acc_hat': // 麦わら帽子
+      case 'acc_hat': // 麦わら帽子（頭に深くかぶせる）
         return {
           containerStyle: {
-            top: isRabbit ? s(22) : s(16),
+            top: isRabbit ? s(25) : s(20),
             alignSelf: 'center' as const,
           },
-          fontSize: s(35),
+          fontSize: s(32),
         };
-      case 'acc_basket': // お買い物かご
+      case 'acc_basket': // お買い物かご（左手の位置に重ねて持たせる）
         return {
           containerStyle: {
-            bottom: s(20),
-            left: s(3),
+            bottom: s(22),
+            left: s(9),
+            transform: [{ rotate: '8deg' }],
           },
-          fontSize: s(26),
+          fontSize: s(23),
         };
       default:
         return {
-          containerStyle: { top: s(12), alignSelf: 'center' as const },
-          fontSize: s(26),
+          containerStyle: { top: s(18), alignSelf: 'center' as const },
+          fontSize: s(24),
         };
     }
   };
@@ -1250,15 +1251,16 @@ export const BuddyCharacter: React.FC<BuddyCharacterProps> = ({
           )}
         </Animated.View>
 
-        {/* === 雑貨（アイテム＆キャラごとにフィット配置） === */}
+        {/* === 雑貨（四角いボックス影を消して体に自然に馴染ませる） === */}
         {accessoryItem && accessoryPlacement && (
           <View
+            pointerEvents="none"
             style={[
-              styles.dropShadowSoft,
               {
                 position: 'absolute',
                 alignItems: 'center',
                 justifyContent: 'center',
+                backgroundColor: 'transparent',
               },
               accessoryPlacement.containerStyle,
             ]}
@@ -1266,7 +1268,7 @@ export const BuddyCharacter: React.FC<BuddyCharacterProps> = ({
             {accessoryItem.image ? (
               <Image
                 source={accessoryItem.image}
-                style={{ width: s(34), height: s(34) }}
+                style={{ width: s(32), height: s(32) }}
                 resizeMode="contain"
               />
             ) : (

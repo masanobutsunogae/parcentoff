@@ -1,7 +1,9 @@
+import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Image,
   Pressable,
   ScrollView,
   Text,
@@ -9,10 +11,22 @@ import {
   View,
 } from 'react-native';
 
-import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
-import { db } from '../../../firebaseConfig';
-
+import { usePoints } from '@/context/PointContext';
+import { onAuthStateChanged } from 'firebase/auth';
+import {
+  addDoc,
+  arrayRemove,
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import 'leaflet/dist/leaflet.css';
+import { auth, db, storage } from '../../../firebaseConfig';
 
 type Store = {
   id: string;
@@ -20,6 +34,7 @@ type Store = {
   address: string;
   latitude: number;
   longitude: number;
+  imageUrl?: string;
 };
 
 type Post = {
@@ -31,11 +46,13 @@ type Post = {
   discountRate: number;
   postedAt: string;
   description?: string;
+  imageUrl?: string;
   latitude?: number;
   longitude?: number;
 };
 
 export default function SearchScreen() {
+  const { addPoints } = usePoints();
   const [MapComponent, setMapComponent] = useState<any>(null);
   const [selectedStore, setSelectedStore] = useState<Store | null>(null);
   const [screen, setScreen] = useState<'map' | 'form'>('map');
@@ -65,11 +82,105 @@ export default function SearchScreen() {
   // Firestoreから取得した店舗・商品データ
   const [stores, setStores] = useState<Store[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [uid, setUid] = useState<string | null>(auth.currentUser?.uid ?? null);
+  const [favoriteStoreIds, setFavoriteStoreIds] = useState<string[]>([]);
+  const [storeImageUrls, setStoreImageUrls] = useState<Record<string, string>>({});
+
+  // ログイン状態とユーザーのお気に入り店舗を監視
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      setUid(user?.uid ?? null);
+      if (!user) setFavoriteStoreIds([]);
+    });
+    return unsubscribeAuth;
+  }, []);
+
+  useEffect(() => {
+    if (!uid) {
+      setFavoriteStoreIds([]);
+      return;
+    }
+
+    const unsubscribe = onSnapshot(
+      doc(db, 'users', uid),
+      (snapshot) => {
+        const data = snapshot.data();
+        setFavoriteStoreIds(
+          Array.isArray(data?.favoriteStoreIds) ? data.favoriteStoreIds : []
+        );
+      },
+      (error) => console.error('お気に入り店舗の取得エラー:', error)
+    );
+
+    return unsubscribe;
+  }, [uid]);
+
+  const isFavoriteStore = (storeId: string) => favoriteStoreIds.includes(storeId);
+
+  const toggleFavoriteStore = async (storeId: string) => {
+    if (!uid) {
+      window.alert('お気に入り機能を使うにはログインしてください。');
+      return;
+    }
+
+    try {
+      await setDoc(
+        doc(db, 'users', uid),
+        {
+          favoriteStoreIds: isFavoriteStore(storeId)
+            ? arrayRemove(storeId)
+            : arrayUnion(storeId),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error('お気に入り店舗の更新エラー:', error);
+      window.alert('お気に入りを更新できませんでした。');
+    }
+  };
+
+  // FirestoreのimageUrlがgs://形式でもHTTP形式でも表示できるようにする
+  useEffect(() => {
+    let active = true;
+
+    const resolveStoreImages = async () => {
+      const entries = await Promise.all(
+        stores
+          .filter((store) => !!store.imageUrl)
+          .map(async (store) => {
+            const imageUrl = store.imageUrl!;
+            try {
+              const resolvedUrl = imageUrl.startsWith('gs://')
+                ? await getDownloadURL(ref(storage, imageUrl))
+                : imageUrl;
+              return [store.id, resolvedUrl] as const;
+            } catch (error) {
+              console.error(`店舗画像の取得に失敗しました (${store.id}):`, error);
+              return [store.id, ''] as const;
+            }
+          })
+      );
+
+      if (active) {
+        setStoreImageUrls(
+          Object.fromEntries(entries.filter(([, url]) => Boolean(url)))
+        );
+      }
+    };
+
+    void resolveStoreImages();
+    return () => {
+      active = false;
+    };
+  }, [stores]);
 
   const [productName, setProductName] = useState('');
   const [originalPrice, setOriginalPrice] = useState('');
   const [discountPrice, setDiscountPrice] = useState('');
   const [description, setDescription] = useState('');
+  const [selectedImageUri, setSelectedImageUri] = useState<string | null>(null);
+  const [selectedImageMimeType, setSelectedImageMimeType] = useState<string>('image/jpeg');
+  const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
   const [showPreviewMessage, setShowPreviewMessage] = useState(false);
 
   useEffect(() => {
@@ -192,6 +303,9 @@ export default function SearchScreen() {
 
   const openPostForm = (store: Store) => {
     setEditingPostId(null);
+    setSelectedImageUri(null);
+    setExistingImageUrl(null);
+    setSelectedImageMimeType('image/jpeg');
     setSelectedStore(store);
     setUnregisteredLocation(null);
     setShowPreviewMessage(false);
@@ -206,6 +320,9 @@ export default function SearchScreen() {
 
   const openUnregisteredPostForm = (latitude: number, longitude: number) => {
     setEditingPostId(null);
+    setSelectedImageUri(null);
+    setExistingImageUrl(null);
+    setSelectedImageMimeType('image/jpeg');
     setSelectedStore(null);
     setUnregisteredLocation({ latitude, longitude });
     setIsPickingLocation(false);
@@ -216,6 +333,9 @@ export default function SearchScreen() {
 
   const openEditPostForm = (post: Post) => {
     setEditingPostId(post.id);
+    setSelectedImageUri(null);
+    setExistingImageUrl(post.imageUrl ?? null);
+    setSelectedImageMimeType('image/jpeg');
     setSelectedStore(post.storeId ? stores.find((store) => store.id === post.storeId) ?? null : null);
     setUnregisteredLocation(
       post.storeId === null && post.latitude !== undefined && post.longitude !== undefined
@@ -229,6 +349,31 @@ export default function SearchScreen() {
     setSaveMessage('');
     setShowPreviewMessage(false);
     setScreen('form');
+  };
+
+  const pickPostImage = async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setSaveMessage('写真へのアクセスを許可してください。');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+
+      if (result.canceled || !result.assets?.[0]) return;
+      setSelectedImageUri(result.assets[0].uri);
+      setSelectedImageMimeType(result.assets[0].mimeType || 'image/jpeg');
+      setSaveMessage('');
+    } catch (error) {
+      console.error('写真の選択に失敗しました:', error);
+      setSaveMessage('写真を選択できませんでした。もう一度お試しください。');
+    }
   };
 
   const deletePost = async (post: Post) => {
@@ -261,6 +406,19 @@ export default function SearchScreen() {
     setIsSaving(true);
     setSaveMessage('');
     try {
+      let imageUrl = existingImageUrl ?? undefined;
+      if (selectedImageUri) {
+        const currentUid = uid ?? auth.currentUser?.uid;
+        if (!currentUid) {
+          throw new Error('ユーザー情報を取得できませんでした。');
+        }
+        const imageBlob = await (await fetch(selectedImageUri)).blob();
+        const extension = selectedImageMimeType.split('/')[1]?.replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
+        const imageRef = ref(storage, `posts/${currentUid}/${Date.now()}.${extension}`);
+        await uploadBytes(imageRef, imageBlob, { contentType: selectedImageMimeType });
+        imageUrl = await getDownloadURL(imageRef);
+      }
+
       const postData = {
         storeId: selectedStore ? selectedStore.id : null,
         productName: productName.trim(),
@@ -268,6 +426,7 @@ export default function SearchScreen() {
         discountPrice: Number(discountPrice),
         discountRate,
         description: description.trim(),
+        ...(imageUrl ? { imageUrl } : {}),
         ...(selectedStore ? {} : {
           latitude: unregisteredLocation!.latitude,
           longitude: unregisteredLocation!.longitude,
@@ -284,11 +443,15 @@ export default function SearchScreen() {
           ...postData,
           postedAt: new Date().toISOString(),
         });
+        addPoints(100); // 新規投稿で100ポイント付与
       }
       setProductName('');
       setOriginalPrice('');
       setDiscountPrice('');
       setDescription('');
+      setSelectedImageUri(null);
+      setExistingImageUrl(null);
+      setSelectedImageMimeType('image/jpeg');
       setSelectedStore(null);
       setUnregisteredLocation(null);
       setEditingPostId(null);
@@ -351,6 +514,9 @@ export default function SearchScreen() {
     setOriginalPrice('');
     setDiscountPrice('');
     setDescription('');
+    setSelectedImageUri(null);
+    setExistingImageUrl(null);
+    setSelectedImageMimeType('image/jpeg');
     setShowPreviewMessage(false);
     setSelectedStore(null);
     setUnregisteredLocation(null);
@@ -526,6 +692,7 @@ export default function SearchScreen() {
                   const location = getPostLocation(post);
                   return (
                     <Pressable key={post.id} disabled={!location} onPress={() => location && moveToLocation(location)} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EEF1EC', opacity: location ? 1 : 0.5 }}>
+                      {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 88, height: 64, borderRadius: 7, marginBottom: 5 }} resizeMode="cover" /> : null}
                       <Text style={{ color: '#243024', fontWeight: 'bold' }}>{post.productName}</Text>
                       <Text style={{ color: '#687468', fontSize: 12 }}>{store?.name ?? '店舗未登録'} ・ {post.discountPrice.toLocaleString()}円（{post.discountRate}% OFF）</Text>
                       {!location ? <Text style={{ color: '#A16A22', fontSize: 11 }}>位置情報がないため地図に移動できません</Text> : null}
@@ -534,10 +701,31 @@ export default function SearchScreen() {
                 }) : <Text style={{ color: '#687468', paddingVertical: 8 }}>該当する投稿はありません。</Text>
               ) : (
                 filteredStores.length > 0 ? filteredStores.slice(0, 8).map((store) => (
-                  <Pressable key={store.id} onPress={() => moveToLocation({ latitude: store.latitude, longitude: store.longitude })} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EEF1EC' }}>
-                    <Text style={{ color: '#243024', fontWeight: 'bold' }}>{store.name}</Text>
-                    <Text style={{ color: '#687468', fontSize: 12 }}>{store.address}</Text>
-                  </Pressable>
+                  <View key={store.id} style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#EEF1EC' }}>
+                    <Pressable
+                      onPress={() => moveToLocation({ latitude: store.latitude, longitude: store.longitude })}
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 8 }}
+                    >
+                      {storeImageUrls[store.id] ? (
+                        <Image source={{ uri: storeImageUrls[store.id] }} style={{ width: 64, height: 52, borderRadius: 7 }} resizeMode="cover" />
+                      ) : null}
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: '#243024', fontWeight: 'bold' }}>{store.name}</Text>
+                        <Text style={{ color: '#687468', fontSize: 12 }}>{store.address}</Text>
+                      </View>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => toggleFavoriteStore(store.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={isFavoriteStore(store.id) ? `${store.name}のお気に入りを解除` : `${store.name}をお気に入りに追加`}
+                      hitSlop={8}
+                      style={{ paddingHorizontal: 12, paddingVertical: 8 }}
+                    >
+                      <Text style={{ fontSize: 24, color: isFavoriteStore(store.id) ? '#E05252' : '#AAB3AA' }}>
+                        {isFavoriteStore(store.id) ? '♥' : '♡'}
+                      </Text>
+                    </Pressable>
+                  </View>
                 )) : <Text style={{ color: '#687468', paddingVertical: 8 }}>該当する店舗はありません。</Text>
               )}
             </View>
@@ -637,6 +825,23 @@ export default function SearchScreen() {
                 >
                   <Popup>
                     <View style={{ minWidth: 190, gap: 7 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <Text style={{ fontWeight: 'bold', fontSize: 16, flex: 1 }}>{store.name}</Text>
+                        <Pressable
+                          onPress={() => toggleFavoriteStore(store.id)}
+                          accessibilityRole="button"
+                          accessibilityLabel={isFavoriteStore(store.id) ? 'お気に入りを解除' : 'お気に入りに追加'}
+                          hitSlop={8}
+                          style={{ paddingHorizontal: 5, paddingVertical: 2 }}
+                        >
+                          <Text style={{ fontSize: 24, color: isFavoriteStore(store.id) ? '#E05252' : '#AAB3AA' }}>
+                            {isFavoriteStore(store.id) ? '♥' : '♡'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      {storeImageUrls[store.id] ? (
+                        <Image source={{ uri: storeImageUrls[store.id] }} style={{ width: 160, height: 90, borderRadius: 7 }} resizeMode="cover" />
+                      ) : null}
                       <Text style={{ fontWeight: 'bold', fontSize: 16 }}>{store.name}</Text>
                       <Text>{store.address}</Text>
                       <View style={{ height: 1, backgroundColor: '#DDDDDD' }} />
@@ -646,6 +851,7 @@ export default function SearchScreen() {
                       ) : (
                         storePosts.map((post) => (
                           <View key={post.id} style={{ gap: 3, marginBottom: 6 }}>
+                            {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 130, height: 78, borderRadius: 7 }} resizeMode="cover" /> : null}
                             <Text style={{ fontWeight: 'bold' }}>{post.productName}</Text>
                             <Text>通常価格：{post.originalPrice}円</Text>
                             <Text>値引き価格：{post.discountPrice}円</Text>
@@ -701,7 +907,8 @@ export default function SearchScreen() {
                   pathOptions={{ color: '#FFFFFF', fillColor: '#F39C35', fillOpacity: 1 }}
                 >
                   <Popup>
-                    <View style={{ gap: 3 }}>
+                    <View style={{ width: 190, minWidth: 190, gap: 3, padding: 2 }}>
+                      {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 130, height: 78, borderRadius: 7 }} resizeMode="cover" /> : null}
                       <Text style={{ fontWeight: 'bold' }}>{post.productName}</Text>
                       <Text>店舗未登録の投稿</Text>
                       <Text>通常価格：{post.originalPrice}円</Text>
@@ -709,7 +916,7 @@ export default function SearchScreen() {
                       <Text style={{ color: '#E05252', fontWeight: 'bold' }}>
                         {post.discountRate}% OFF
                       </Text>
-                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
                         <Pressable onPress={() => openEditPostForm(post)} style={{ backgroundColor: '#EAF4E9', paddingVertical: 7, paddingHorizontal: 12, borderRadius: 7 }}>
                           <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
                         </Pressable>
@@ -881,11 +1088,32 @@ export default function SearchScreen() {
             />
           </View>
 
-          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 10, padding: 13, gap: 5 }}>
-            <Text style={{ fontWeight: 'bold', color: '#243024' }}>商品写真</Text>
-            <Text style={{ color: '#687368', fontSize: 13 }}>
-              写真の追加機能は今後実装予定です。
-            </Text>
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 10, padding: 13, gap: 9, borderWidth: 1, borderColor: '#E1E7DF' }}>
+            <Text style={{ fontWeight: 'bold', color: '#243024' }}>商品写真（任意）</Text>
+            {(selectedImageUri || existingImageUrl) ? (
+              <Image
+                source={{ uri: selectedImageUri ?? existingImageUrl! }}
+                style={{ width: '100%', maxWidth: 300, height: 130, alignSelf: 'center', borderRadius: 8, backgroundColor: '#EEF2EC' }}
+                resizeMode="cover"
+              />
+            ) : (
+              <View style={{ height: 110, borderRadius: 8, backgroundColor: '#F2F5F0', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: '#899389' }}>写真はまだ選択されていません</Text>
+              </View>
+            )}
+            <Pressable
+              onPress={pickPostImage}
+              disabled={isSaving}
+              style={{ backgroundColor: '#EAF4E9', borderRadius: 8, paddingVertical: 11, alignItems: 'center' }}
+            >
+              <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>写真を選択する</Text>
+            </Pressable>
+            {selectedImageUri ? (
+              <Pressable onPress={() => setSelectedImageUri(null)} disabled={isSaving} style={{ alignItems: 'center', paddingVertical: 4 }}>
+                <Text style={{ color: '#B34B42', fontSize: 13 }}>選び直す</Text>
+              </Pressable>
+            ) : null}
+            <Text style={{ color: '#687368', fontSize: 12 }}>選択した写真はFirebase Storageに保存され、投稿に表示されます。</Text>
           </View>
 
           <Pressable
