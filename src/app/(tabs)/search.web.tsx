@@ -87,7 +87,9 @@ export default function SearchScreen() {
       });
 
       setCommentText('');
-      addPoints(20); // コメント協力で20pt付与（不要な場合はこの行を削除）
+      addPoints(50); // コメント協力で50pt付与
+      setSaveMessage('コメントを投稿しました！（+50 エコポイント獲得）');
+
     } catch (error) {
       console.error('コメントの送信に失敗しました:', error);
       window.alert('コメントを送信できませんでした。通信状態をご確認ください。');
@@ -109,6 +111,13 @@ export default function SearchScreen() {
   const [unregisteredLocation, setUnregisteredLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+  useEffect(() => {
+    if (!saveMessage) return;
+    const timer = setTimeout(() => {
+      setSaveMessage('');
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [saveMessage]);
   const [currentLocation, setCurrentLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isGettingLocation, setIsGettingLocation] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
