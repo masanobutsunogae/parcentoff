@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 
+import { usePoints } from '@/context/PointContext';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   addDoc,
@@ -24,9 +25,8 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { auth, db, storage } from '../../../firebaseConfig';
-
 import 'leaflet/dist/leaflet.css';
+import { auth, db, storage } from '../../../firebaseConfig';
 
 type Store = {
   id: string;
@@ -52,6 +52,7 @@ type Post = {
 };
 
 export default function SearchScreen() {
+  const { addPoints } = usePoints();
   const [MapComponent, setMapComponent] = useState<any>(null);
   const [selectedStore, setSelectedStore] = useState<Store | null>(null);
   const [screen, setScreen] = useState<'map' | 'form'>('map');
@@ -442,6 +443,7 @@ export default function SearchScreen() {
           ...postData,
           postedAt: new Date().toISOString(),
         });
+        addPoints(100); // 新規投稿で100ポイント付与
       }
       setProductName('');
       setOriginalPrice('');
