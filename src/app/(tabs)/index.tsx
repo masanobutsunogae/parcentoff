@@ -8,7 +8,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View
 } from 'react-native';
@@ -60,11 +59,11 @@ function getDistanceKm(
   return 2 * earthRadiusKm * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
 }
 
-function formatDistance(km: number): string{
-  if(km < 1 ) {
-    return '約${Math.max(10, Math.rount(km * 1000))}m';
+function formatDistance(km: number): string {
+  if (km < 1) {
+    return `約${Math.max(10, Math.round(km * 1000))}m`;
   }
-  return '約${km.toFixed(1)}km';
+  return `約${km.toFixed(1)}km`;
 }
 // 仮の商品データ
 // const posts = [
@@ -105,7 +104,9 @@ export default function HomeScreen() {
   const [stores, setStores] = useState<Store[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
+
+  const [favoriteStoreIds, setFavoriteStoresIds]  = useState<string[]>([]);
+  const [selectedFavoriteStoreId, setSelectedFavoriteStoreId] = useState<string | null>(null);
 
   const [currentLocation, setCurrentLocation] = useState<{
     latitude: number;
@@ -166,7 +167,7 @@ export default function HomeScreen() {
     };
   }, []);
 
-  const handleGetCurrentLocation = () => {
+  const GetCurrentLocation = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setLocationMessage('この環境では位置情報を取得できません。');
       return;
@@ -205,12 +206,21 @@ export default function HomeScreen() {
   };
 
   useEffect(() => {
-    handleGetCurrentLocation();
+    GetCurrentLocation();
   }, []);
 
-  const nearbyDeals = useMemo(() => {
-    const query = searchQuery.trim().toLocaleLowerCase();
+  const toggleFavoriteStore = (storeId: string) => {
+    setFavoriteStoresIds((prev) => {
+      const exists = prev.includes(storeId);
+      const next = exists ? prev.filter((id) => id !==storeId) : [...prev,storeId];
+      if(exists && selectedFavoriteStoreId === storeId){
+        setSelectedFavoriteStoreId(null);
+      }
+      return next;
+    });
+  };
 
+  const nearbyDeals = useMemo(() => {
     const enriched = posts
       .map((post) => {
         const store = post.storeId
@@ -246,26 +256,29 @@ export default function HomeScreen() {
           distanceKm,
         };
       })
-      .filter(({ post, storeName }) => {
-        if (!query) return true;
-        const target = `${post.productName ?? ''} ${post.description ?? ''} ${storeName}`.toLocaleLowerCase();
-        return target.includes(query);
+      .filter(({ post, distanceKm }) => {
+        if (selectedFavoriteStoreId && post.storeId !== selectedFavoriteStoreId) {
+          return false;
+        }
+
+        if(currentLocation){
+          if(distanceKm === null || distanceKm > MAX_DISTANCE_KM){
+            return false;
+          }
+        }
+        return true;
       });
 
     if (currentLocation) {
-      return enriched.sort((a, b) => {
-        if (a.distanceKm === null && b.distanceKm === null) return 0;
-        if (a.distanceKm === null) return 1;
-        if (b.distanceKm === null) return -1;
-        return a.distanceKm - b.distanceKm;
-      });
+      return enriched.sort(
+        (a,b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity)
+      );
     }
 
     return enriched.sort((a, b) =>
       (b.post.postedAt ?? '').localeCompare(a.post.postedAt ?? '')
     );
-  }, [posts, stores, currentLocation, searchQuery]);
-
+  }, [posts, stores, currentLocation, selectedFavoriteStoreId]);
 
   return (
     <View style={styles.container}>
@@ -282,7 +295,7 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-        {/* 検索欄 */}
+        {/* 検索欄
         <View style={styles.searchBox}>
           <Text style={styles.searchIcon}>🔍</Text>
           <TextInput
@@ -292,7 +305,7 @@ export default function HomeScreen() {
             placeholder="商品やお店を検索"
             placeholderTextColor="#999"
           />
-        </View>
+        </View> */}
 
         {/* メインメッセージ */}
         <View style={styles.banner}>
@@ -301,7 +314,7 @@ export default function HomeScreen() {
               近くのお得を見つけよう！
             </Text>
             <Pressable
-              onPress={handleGetCurrentLocation}
+              onPress={GetCurrentLocation}
               disabled={isGettingLocation}
               style={styles.locationBtn}
               >
@@ -315,7 +328,82 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-{/* 近くのお店の割引情報一覧 */}
+        {/* お気に入り店舗 */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>お気に入り店舗</Text>
+            {selectedFavoriteStoreId ? (
+              <Pressable onPress={() => setSelectedFavoriteStoreId(null)}>
+                <Text style={styles.clearFilterText}>絞り込み解除</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {favoriteStoreIds.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.favoriteList}
+            >
+              {favoriteStoreIds.map((store: any) => {
+                const isFiltering = selectedFavoriteStoreId === store.id;
+                return (
+                  <Pressable
+                    key={store.id}
+                    onPress={() =>
+                      setSelectedFavoriteStoreId(isFiltering ? null : store.id)
+                    }
+                    style={[
+                      styles.favoriteChip,
+                      isFiltering && styles.favoriteChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.favoriteChipText,
+                        isFiltering && styles.favoriteChipTextActive,
+                      ]}
+                    >
+                      ★ {store.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyText}>
+                まだお気に入り店舗がありません。下のお店一覧の「☆」から追加できます。
+              </Text>
+            </View>
+          )}
+
+          {stores.length > 0 ? (
+            <View style={styles.storeToggleWrap}>
+              {stores.map((store) => {
+                const isFav = favoriteStoreIds.includes(store.id);
+                return (
+                  <Pressable
+                    key={store.id}
+                    onPress={() => toggleFavoriteStore(store.id)}
+                    style={[styles.storeToggleCard, isFav && styles.storeToggleCardActive]}
+                  >
+                    <View style={styles.storeToggleInfo}>
+                      <Text style={styles.storeToggleName}>{store.name}</Text>
+                      {store.address ? (
+                        <Text style={styles.storeToggleAddress} numberOfLines={1}>
+                          {store.address}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.starIcon}>{isFav ? '★' : '☆'}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>        
+        {/* 近くのお店の割引情報一覧 */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>近くのお店の割引情報</Text>
 
@@ -376,7 +464,8 @@ export default function HomeScreen() {
       </ScrollView>
     </View>
   );
-}
+};
+
 
 const styles = StyleSheet.create({
   container: {
@@ -397,23 +486,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#666',
     marginTop: 6,
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-    marginHorizontal: 20,
-    paddingHorizontal: 15,
-    height: 48,
-    borderRadius: 12,
-  },
-  searchIcon: {
-    fontSize: 18,
-    marginRight: 10,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 15,
   },
   banner: {
     backgroundColor: '#E5F3DF',
@@ -453,12 +525,86 @@ const styles = StyleSheet.create({
   },
   section: {
     paddingHorizontal: 20,
+    marginBottom:20,
+  },
+  sectionHeaderRow:{
+    flexDirection:'row',
+    alignItems:'center',
+    justifyContent:'space-between',
+    marginBottom:12,
   },
   sectionTitle: {
     fontSize: 20,
     fontWeight: 'bold',
     color: '#333',
-    marginBottom: 15,
+    marginBottom: 12,
+  },
+  clearFilterText:{
+    fontSize:13,
+    fontWeight:700,
+    color:'#2E7D32',
+    marginBottom:12,
+  },
+  favoriteList:{
+    gap:8,
+    paddingBottom:10,
+  },
+  favoriteChip:{
+    backgroundColor:'#FFFFFF',
+    borderWidth:1,
+    borderColor:'#D7DDD5',
+    paddingHorizontal:14,
+    paddingVertical:8,
+    borderRadius:999,
+  },
+  favoriteChipActive: {
+    backgroundColor: '#2E7D32',
+    borderColor: '#2E7D32',
+  },
+  favoriteChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#2E7D32',
+  },
+  favoriteChipTextActive: {
+    color: '#FFFFFF',
+  },
+  storeToggleWrap: {
+    gap: 8,
+    marginTop: 6,
+  },
+  storeToggleCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#E5EAE2',
+  },
+  storeToggleCardActive: {
+    borderColor: '#2E7D32',
+    backgroundColor: '#F3F9F1',
+  },
+  storeToggleInfo: {
+    flex: 1,
+    marginRight: 10,
+  },
+  storeToggleName: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#243024',
+  },
+  storeToggleAddress: {
+    fontSize: 12,
+    color: '#687468',
+    marginTop: 2,
+  },
+  starIcon: {
+    fontSize: 20,
+    color: '#E59A1C',
   },
   emptyCard:{
     backgroundColor: '#FFFFFF',
