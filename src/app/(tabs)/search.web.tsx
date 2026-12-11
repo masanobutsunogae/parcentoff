@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
 import {
   ActivityIndicator,
   Animated,
@@ -10,8 +9,8 @@ import {
   View,
 } from 'react-native';
 
-import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db } from '../../../firebaseConfig';
+import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { db } from '../../../firebaseConfig';
 
 import 'leaflet/dist/leaflet.css';
 
@@ -66,8 +65,6 @@ export default function SearchScreen() {
   // Firestoreから取得した店舗・商品データ
   const [stores, setStores] = useState<Store[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
-  const [uid, setUid] = useState<string | null>(null);
-  const [favoriteStoreIds, setFavoriteStoreIds] = useState<string[]>([]);
 
   const [productName, setProductName] = useState('');
   const [originalPrice, setOriginalPrice] = useState('');
@@ -88,62 +85,6 @@ export default function SearchScreen() {
       active = false;
     };
   }, []);
-
-  // Firebase AuthenticationでユーザーIDを取得（未ログインの場合は匿名認証）
-  useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      setUid(user?.uid ?? null);
-    });
-
-    return () => unsubscribeAuth();
-  }, []);
-
-  // users/{uid} のお気に入り店舗IDをリアルタイムで同期
-  useEffect(() => {
-    if (!uid) {
-      setFavoriteStoreIds([]);
-      return;
-    }
-
-    const unsubscribeUser = onSnapshot(
-      doc(db, 'users', uid),
-      (snapshot) => {
-        const data = snapshot.data();
-        setFavoriteStoreIds(
-          Array.isArray(data?.favoriteStoreIds) ? data.favoriteStoreIds : []
-        );
-      },
-      (error) => {
-        console.error('お気に入り店舗の取得エラー:', error);
-      }
-    );
-
-    return () => unsubscribeUser();
-  }, [uid]);
-
-  // お気に入り状態をFirestoreへ保存
-  const toggleFavoriteStore = async (storeId: string) => {
-    if (!uid) {
-      window.alert('ユーザー情報を取得しています。少し待ってからもう一度お試しください。');
-      return;
-    }
-
-    const isFavorite = favoriteStoreIds.includes(storeId);
-    try {
-      await setDoc(
-        doc(db, 'users', uid),
-        {
-          favoriteStoreIds: isFavorite ? arrayRemove(storeId) : arrayUnion(storeId),
-        },
-        { merge: true }
-      );
-    } catch (error) {
-      console.error('お気に入り店舗の保存エラー:', error);
-      window.alert('お気に入りを更新できませんでした。通信状態をご確認ください。');
-    }
-  };
-
-  const isFavoriteStore = (storeId: string) => favoriteStoreIds.includes(storeId);
 
   // Firestoreの店舗・商品データをリアルタイムで監視
   useEffect(() => {
@@ -422,27 +363,53 @@ export default function SearchScreen() {
 
     const { useMapEvents, useMap } = MapComponent;
 
-    const ZoomControlPositioner = () => {
+    const ZoomButtons = () => {
       const map = useMap();
+      const buttonStyle = {
+        width: 38,
+        height: 38,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center' as const,
+        justifyContent: 'center' as const,
+        borderWidth: 1,
+        borderColor: '#C8D0C8',
+      };
 
-      useEffect(() => {
-        // Leaflet標準のズームコントロールを左端・下から114pxの位置へ移動します。
-        const mapContainer = map.getContainer();
-        const controlPosition = mapContainer.querySelector(
-          '.leaflet-top.leaflet-left'
-        ) as HTMLElement | null;
-        const zoomControl = map.zoomControl?.getContainer() as HTMLElement | undefined;
-
-        if (!controlPosition || !zoomControl) return;
-
-        controlPosition.style.top = 'auto';
-        controlPosition.style.bottom = '114px';
-        controlPosition.style.left = '22px';
-        controlPosition.style.right = 'auto';
-        zoomControl.style.margin = '0';
-      }, [map]);
-
-      return null;
+      return (
+        <View
+          onClick={(event: any) => event.stopPropagation()}
+          style={{
+            position: 'absolute',
+            left: 22,
+            bottom: 114,
+            zIndex: 1000,
+            elevation: 6,
+            borderRadius: 8,
+            overflow: 'hidden',
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.2,
+            shadowRadius: 4,
+          }}
+        >
+          <Pressable
+            onPress={() => map.zoomIn()}
+            accessibilityRole="button"
+            accessibilityLabel="地図を拡大"
+            style={buttonStyle}
+          >
+            <Text style={{ fontSize: 25, lineHeight: 29, color: '#263326', fontWeight: 'bold' }}>+</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => map.zoomOut()}
+            accessibilityRole="button"
+            accessibilityLabel="地図を縮小"
+            style={{ ...buttonStyle, borderTopWidth: 0 }}
+          >
+            <Text style={{ fontSize: 25, lineHeight: 29, color: '#263326', fontWeight: 'bold' }}>−</Text>
+          </Pressable>
+        </View>
+      );
     };
 
     const MapClickHandler = ({ onSelect }: { onSelect: (latitude: number, longitude: number) => void }) => {
@@ -464,7 +431,7 @@ export default function SearchScreen() {
       return null;
     };
 
-    return { MapClickHandler, MapCenterUpdater, ZoomControlPositioner };
+    return { MapClickHandler, MapCenterUpdater, ZoomButtons };
   }, [MapComponent]);
 
   if (!MapComponent) {
@@ -477,7 +444,7 @@ export default function SearchScreen() {
   }
 
   const { MapContainer, TileLayer, CircleMarker, Popup } = MapComponent;
-  const { MapClickHandler, MapCenterUpdater, ZoomControlPositioner } = mapHelpers!;
+  const { MapClickHandler, MapCenterUpdater, ZoomButtons } = mapHelpers!;
 
   const center: [number, number] = [35.1709, 136.8815];
 
@@ -567,26 +534,10 @@ export default function SearchScreen() {
                 }) : <Text style={{ color: '#687468', paddingVertical: 8 }}>該当する投稿はありません。</Text>
               ) : (
                 filteredStores.length > 0 ? filteredStores.slice(0, 8).map((store) => (
-                  <View key={store.id} style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#EEF1EC' }}>
-                    <Pressable
-                      onPress={() => moveToLocation({ latitude: store.latitude, longitude: store.longitude })}
-                      style={{ flex: 1, paddingVertical: 8 }}
-                    >
-                      <Text style={{ color: '#243024', fontWeight: 'bold' }}>{store.name}</Text>
-                      <Text style={{ color: '#687468', fontSize: 12 }}>{store.address}</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => toggleFavoriteStore(store.id)}
-                      accessibilityRole="button"
-                      accessibilityLabel={isFavoriteStore(store.id) ? `${store.name}のお気に入りを解除` : `${store.name}をお気に入りに追加`}
-                      hitSlop={8}
-                      style={{ paddingHorizontal: 12, paddingVertical: 8 }}
-                    >
-                      <Text style={{ fontSize: 24, color: isFavoriteStore(store.id) ? '#E05252' : '#AAB3AA' }}>
-                        {isFavoriteStore(store.id) ? '♥' : '♡'}
-                      </Text>
-                    </Pressable>
-                  </View>
+                  <Pressable key={store.id} onPress={() => moveToLocation({ latitude: store.latitude, longitude: store.longitude })} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EEF1EC' }}>
+                    <Text style={{ color: '#243024', fontWeight: 'bold' }}>{store.name}</Text>
+                    <Text style={{ color: '#687468', fontSize: 12 }}>{store.address}</Text>
+                  </Pressable>
                 )) : <Text style={{ color: '#687468', paddingVertical: 8 }}>該当する店舗はありません。</Text>
               )}
             </View>
@@ -620,7 +571,7 @@ export default function SearchScreen() {
           <MapContainer
             center={center}
             zoom={13}
-            zoomControl={true}
+            zoomControl={false}
             minZoom={2}
             maxZoom={19}
             maxBounds={[[-85, -180], [85, 180]]}
@@ -628,7 +579,7 @@ export default function SearchScreen() {
             style={{ height: '100%', width: '100%' }}
           >
             <MapCenterUpdater location={mapFocus} />
-            <ZoomControlPositioner />
+            <ZoomButtons />
             {isPickingLocation ? (
               <MapClickHandler onSelect={openUnregisteredPostForm} />
             ) : null}
@@ -686,20 +637,7 @@ export default function SearchScreen() {
                 >
                   <Popup>
                     <View style={{ minWidth: 190, gap: 7 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                        <Text style={{ fontWeight: 'bold', fontSize: 16, flex: 1 }}>{store.name}</Text>
-                        <Pressable
-                          onPress={() => toggleFavoriteStore(store.id)}
-                          accessibilityRole="button"
-                          accessibilityLabel={isFavoriteStore(store.id) ? 'お気に入りを解除' : 'お気に入りに追加'}
-                          hitSlop={8}
-                          style={{ paddingHorizontal: 5, paddingVertical: 2 }}
-                        >
-                          <Text style={{ fontSize: 24, color: isFavoriteStore(store.id) ? '#E05252' : '#AAB3AA' }}>
-                            {isFavoriteStore(store.id) ? '♥' : '♡'}
-                          </Text>
-                        </Pressable>
-                      </View>
+                      <Text style={{ fontWeight: 'bold', fontSize: 16 }}>{store.name}</Text>
                       <Text>{store.address}</Text>
                       <View style={{ height: 1, backgroundColor: '#DDDDDD' }} />
 

@@ -8,14 +8,14 @@ import {
 } from 'expo-router/ui';
 import React from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
-  useColorScheme,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  Colors,
   MaxContentWidth,
   Spacing,
 } from '@/constants/theme';
@@ -26,23 +26,23 @@ import { ThemedView } from './themed-view';
 export default function AppTabs() {
   return (
     <Tabs>
-      <TabSlot style={{ height: '100%' }} />
+      <TabSlot style={{ flex: 1 }} />
 
       <TabList asChild>
         <CustomTabList>
-          <TabTrigger name="index" href="/" asChild>
+          <TabTrigger name="index" href="/(tabs)" asChild>
             <TabButton>ホーム</TabButton>
           </TabTrigger>
 
-          <TabTrigger name="search" href="/search" asChild>
+          <TabTrigger name="search" href="/(tabs)/search" asChild>
             <TabButton>探す</TabButton>
           </TabTrigger>
 
-          <TabTrigger name="game" href="/game" asChild>
+          <TabTrigger name="game" href="/(tabs)/game" asChild>
             <TabButton>ゲーム</TabButton>
           </TabTrigger>
 
-          <TabTrigger name="mypage" href="/mypage" asChild>
+          <TabTrigger name="mypage" href="/(tabs)/mypage" asChild>
             <TabButton>マイページ</TabButton>
           </TabTrigger>
         </CustomTabList>
@@ -80,11 +80,14 @@ export const CustomTabList = React.forwardRef<
   React.ComponentRef<typeof View>,
   TabListProps
 >(function CustomTabList(props, ref) {
-  const scheme = useColorScheme();
-  const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
+  const insets = useSafeAreaInsets();
+  const bottomOffset = 15 + (Platform.OS === 'web' ? 0 : insets.bottom);
 
   return (
-    <View {...props} style={styles.tabListContainer}>
+    <View
+      {...props}
+      style={[styles.tabListContainer, { bottom: bottomOffset }]}
+    >
       <ThemedView
         type="backgroundElement"
         style={styles.innerContainer}
@@ -98,7 +101,6 @@ export const CustomTabList = React.forwardRef<
 const styles = StyleSheet.create({
   tabListContainer: {
     position: 'absolute',
-    bottom: 15,
     width: '100%',
     paddingHorizontal: 12,
     justifyContent: 'center',
