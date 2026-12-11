@@ -154,21 +154,7 @@ const handleConfirmPurchase = () => {
         <View style={styles.statsCard}>
           <View style={styles.pointRow}>
             <Text style={styles.pointLabel}>保有エコポイント</Text>
-            <Text style={styles.pointValue}>{points.toLocaleString()} pt</Text>
-          </View>
-
-          <View style={styles.contributionRow}>
-            <View style={styles.contributionBox}>
-              <Text style={styles.contributionTitle}>救った食材</Text>
-              <Text style={styles.contributionNumber}>{rescuedCount} 個</Text>
-            </View>
-            <View style={styles.divider} />
-            <View style={styles.contributionBox}>
-              <Text style={styles.contributionTitle}>節約お手伝い額</Text>
-              <Text style={styles.contributionNumber}>
-                {savedYen.toLocaleString()} 円
-              </Text>
-            </View>
+            <Text key={points} style={styles.pointValue}>{points.toLocaleString()} pt</Text>
           </View>
         </View>
 
@@ -247,7 +233,7 @@ const handleConfirmPurchase = () => {
                     {selected
                       ? 'おめかし中'
                       : owned
-                      ? 'お迎え済み'
+                      ? '購入済み'
                       : `${item.cost} pt`}
                   </Text>
                 </View>

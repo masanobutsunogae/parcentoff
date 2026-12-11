@@ -52,20 +52,7 @@ export default function MyPageScreen() {
         <View style={styles.pointContainer}>
           <Ionicons name="ribbon-outline" size={20} color="#FFD700" />
           <Text style={styles.pointLabel}>保有エコポイント:</Text>
-          <Text style={styles.pointValue}>{points.toLocaleString()} pt</Text>
-        </View>
-
-        {/* 救済・節約実績 */}
-        <View style={styles.contributionRow}>
-          <View style={styles.contributionBox}>
-            <Text style={styles.contributionTitle}>救った食材</Text>
-            <Text style={styles.contributionNumber}>{rescuedCount} 個</Text>
-          </View>
-          <View style={styles.divider} />
-          <View style={styles.contributionBox}>
-            <Text style={styles.contributionTitle}>節約お手伝い額</Text>
-            <Text style={styles.contributionNumber}>{savedYen.toLocaleString()} 円</Text>
-          </View>
+          <Text key={points} style={styles.pointValue}>{points.toLocaleString()} pt</Text>
         </View>
       </View>
 
