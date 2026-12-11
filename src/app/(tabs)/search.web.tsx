@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Animated,
   Image,
+  Modal,
   Pressable,
   ScrollView,
   Text,
@@ -36,6 +37,11 @@ type Store = {
   longitude: number;
   imageUrl?: string;
 };
+type PostComment = {
+  id: string;
+  text: string;
+  createdAt: string;
+};
 
 type Post = {
   id: string;
@@ -49,6 +55,7 @@ type Post = {
   imageUrl?: string;
   latitude?: number;
   longitude?: number;
+  comments?: PostComment[];
 };
 
 export default function SearchScreen() {
@@ -58,6 +65,46 @@ export default function SearchScreen() {
   const [screen, setScreen] = useState<'map' | 'form'>('map');
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [commentTargetPostId, setCommentTargetPostId] = useState<string | null>(null);
+  const [commentText, setCommentText] = useState('');
+  const [isSendingComment, setIsSendingComment] = useState(false);
+
+
+  const handleAddComment = async () => {
+    const trimmed = commentText.trim();
+    if (!trimmed || !activeCommentPost) return;
+
+    setIsSendingComment(true);
+    try {
+      const newComment: PostComment = {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+      };
+
+      await updateDoc(doc(db, 'posts', activeCommentPost.id), {
+        comments: arrayUnion(newComment),
+      });
+
+      setCommentText('');
+      addPoints(20); // コメント協力で20pt付与（不要な場合はこの行を削除）
+    } catch (error) {
+      console.error('コメントの送信に失敗しました:', error);
+      window.alert('コメントを送信できませんでした。通信状態をご確認ください。');
+    } finally {
+      setIsSendingComment(false);
+    }
+  };
+
+  const formatCommentTime = (isoString: string) => {
+    const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) return '';
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${month}/${day} ${hours}:${minutes}`;
+  };
   const [isPickingLocation, setIsPickingLocation] = useState(false);
   const [unregisteredLocation, setUnregisteredLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -82,6 +129,10 @@ export default function SearchScreen() {
   // Firestoreから取得した店舗・商品データ
   const [stores, setStores] = useState<Store[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
+  const activeCommentPost = useMemo(
+    () => posts.find((p) => p.id === commentTargetPostId) ?? null,
+    [posts, commentTargetPostId]
+  );
   const [uid, setUid] = useState<string | null>(auth.currentUser?.uid ?? null);
   const [favoriteStoreIds, setFavoriteStoreIds] = useState<string[]>([]);
   const [storeImageUrls, setStoreImageUrls] = useState<Record<string, string>>({});
@@ -858,7 +909,18 @@ export default function SearchScreen() {
                             <Text style={{ color: '#E05252', fontWeight: 'bold' }}>
                               {post.discountRate}% OFF
                             </Text>
-                            <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                              <Pressable
+                                onPress={() => {
+                                  setCommentText('');
+                                  setCommentTargetPostId(post.id);
+                                }}
+                                style={{ backgroundColor: '#EEF5FF', paddingVertical: 7, paddingHorizontal: 10, borderRadius: 7 }}
+                              >
+                                <Text style={{ color: '#2878E5', fontWeight: 'bold' }}>
+                                  💬 コメント ({post.comments?.length ?? 0})
+                                </Text>
+                              </Pressable>
                               <Pressable onPress={() => openEditPostForm(post)} style={{ backgroundColor: '#EAF4E9', paddingVertical: 7, paddingHorizontal: 12, borderRadius: 7 }}>
                                 <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
                               </Pressable>
@@ -916,7 +978,18 @@ export default function SearchScreen() {
                       <Text style={{ color: '#E05252', fontWeight: 'bold' }}>
                         {post.discountRate}% OFF
                       </Text>
-                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                        <Pressable
+                          onPress={() => {
+                            setCommentText('');
+                            setCommentTargetPostId(post.id);
+                          }}
+                          style={{ backgroundColor: '#EEF5FF', paddingVertical: 7, paddingHorizontal: 10, borderRadius: 7 }}
+                        >
+                          <Text style={{ color: '#2878E5', fontWeight: 'bold' }}>
+                            💬 コメント ({post.comments?.length ?? 0})
+                          </Text>
+                        </Pressable>
                         <Pressable onPress={() => openEditPostForm(post)} style={{ backgroundColor: '#EAF4E9', paddingVertical: 7, paddingHorizontal: 12, borderRadius: 7 }}>
                           <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
                         </Pressable>
@@ -1147,6 +1220,145 @@ export default function SearchScreen() {
           ) : null}
         </ScrollView>
       </View>
+      <Modal
+        visible={activeCommentPost !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCommentTargetPostId(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0, 0, 0, 0.45)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 16,
+          }}
+        >
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              maxHeight: '80%',
+              backgroundColor: '#FFFFFF',
+              borderRadius: 16,
+              padding: 16,
+              gap: 12,
+            }}
+          >
+            {/* ヘッダー */}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 12, color: '#287A3B', fontWeight: 'bold' }}>
+                  店舗に行った人の声・在庫状況
+                </Text>
+                <Text style={{ fontSize: 17, fontWeight: 'bold', color: '#243024' }} numberOfLines={1}>
+                  {activeCommentPost?.productName}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setCommentTargetPostId(null)}
+                hitSlop={10}
+                style={{ padding: 6 }}
+              >
+                <Text style={{ fontSize: 24, color: '#526052' }}>×</Text>
+              </Pressable>
+            </View>
+
+            {/* コメント一覧 */}
+            <ScrollView
+              style={{ maxHeight: 240, backgroundColor: '#F7F9F5', borderRadius: 10, padding: 10 }}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {activeCommentPost?.comments && activeCommentPost.comments.length > 0 ? (
+                activeCommentPost.comments.map((comment) => (
+                  <View
+                    key={comment.id}
+                    style={{
+                      backgroundColor: '#FFFFFF',
+                      borderRadius: 8,
+                      padding: 10,
+                      borderWidth: 1,
+                      borderColor: '#E3E8E1',
+                      gap: 4,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#526052' }}>
+                        匿名ユーザー
+                      </Text>
+                      <Text style={{ fontSize: 11, color: '#899389' }}>
+                        {formatCommentTime(comment.createdAt)}
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 14, color: '#243024', lineHeight: 20 }}>
+                      {comment.text}
+                    </Text>
+                  </View>
+                ))
+              ) : (
+                <Text style={{ color: '#687468', fontSize: 13, textAlign: 'center', paddingVertical: 20 }}>
+                  まだコメントはありません。{'\n'}お店に行った状況をシェアしてみましょう！
+                </Text>
+              )}
+            </ScrollView>
+
+            {/* かんたん定型ボタン */}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {['まだ残ってました！', '売り切れでした💦', 'さらに値下げされてました！'].map((preset) => (
+                <Pressable
+                  key={preset}
+                  onPress={() => setCommentText(preset)}
+                  style={{
+                    backgroundColor: '#EAF4E9',
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, color: '#287A3B', fontWeight: '600' }}>{preset}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* コメント入力＆送信 */}
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <TextInput
+                value={commentText}
+                onChangeText={setCommentText}
+                placeholder="在庫状況や感想を入力..."
+                maxLength={120}
+                style={{
+                  flex: 1,
+                  borderWidth: 1,
+                  borderColor: '#D7DDD5',
+                  borderRadius: 9,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  fontSize: 14,
+                  color: '#243024',
+                }}
+              />
+              <Pressable
+                onPress={handleAddComment}
+                disabled={!commentText.trim() || isSendingComment}
+                style={{
+                  backgroundColor: '#2878E5',
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 9,
+                  opacity: !commentText.trim() || isSendingComment ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 14 }}>
+                  {isSendingComment ? '送信中' : '送信'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      {/* ▲▲▲ ここまで貼り付け ▲▲▲ */}
     </View>
   );
 }
