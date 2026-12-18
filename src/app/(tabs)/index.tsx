@@ -1,5 +1,6 @@
+import { onAuthStateChanged } from 'firebase/auth';
+import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
-
 import {
   ActivityIndicator,
   Image,
@@ -9,39 +10,84 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
-import { collection, onSnapshot } from 'firebase/firestore';
-import { db } from '../../../firebaseConfig';
+import { auth, db } from '../../../firebaseConfig';
 
 type Store = {
   id: string;
   name: string;
-  address: string;
-  latitude: number;
-  longitude: number;
-}
+  address?: string;
+  latitude?: number;
+  longitude?: number;
+  image?: string;
+  imageUrl?: string;
+};
 
 type Post = {
   id: string;
   storeId: string | null;
   productName: string;
-  originalPrice: number;
-  discountPrice: number;
-  discountRate: number;
-  postedAt: string;
-  description: string;
-  image: string;
-  latitude: number;
-  longitude: number;
+  originalPrice?: number;
+  discountPrice?: number;
+  discountRate?: number;
+  postedAt?: string;
+  description?: string;
+  image?: string;
+  imageUrl?: string;
+  photoUrl?: string;
+  category?: string;
+  latitude?: number;
+  longitude?: number;
 };
 
-const MAX_DISTANCE_KM = 5;
+const DISTANCE_OPTIONS = [1, 3, 5, 10, null] as const;
+type DistanceOption = (typeof DISTANCE_OPTIONS)[number];
 
-const DEFALT_FOOD_IMAGE = 
-'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600';
+const DEFAULT_FOOD_IMAGE =
+  'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600';
+
+const CATEGORY_IMAGES: Record<string, string> = {
+  bento: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600',
+  bread: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=600',
+  vegetable: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600',
+  deli: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=600',
+};
+
+function normalizeImageUri(value?: string | null): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function resolvePostImage(post: Post, store: Store | null): string {
+  const postImage =
+    normalizeImageUri(post.image) ??
+    normalizeImageUri(post.imageUrl) ??
+    normalizeImageUri(post.photoUrl);
+  if (postImage) return postImage;
+
+  const storeImage =
+    normalizeImageUri(store?.imageUrl) ?? normalizeImageUri(store?.image);
+  if (storeImage) return storeImage;
+
+  const text = `${post.category ?? ''} ${post.productName ?? ''} ${post.description ?? ''}`.toLowerCase();
+  if (text.includes('弁当') || text.includes('丼') || text.includes('bento')) {
+    return CATEGORY_IMAGES.bento;
+  }
+  if (text.includes('パン') || text.includes('ベーカリー') || text.includes('bread')) {
+    return CATEGORY_IMAGES.bread;
+  }
+  if (text.includes('野菜') || text.includes('サラダ') || text.includes('vegetable')) {
+    return CATEGORY_IMAGES.vegetable;
+  }
+  if (text.includes('惣菜') || text.includes('揚げ物') || text.includes('deli')) {
+    return CATEGORY_IMAGES.deli;
+  }
+
+  return DEFAULT_FOOD_IMAGE;
+}
 
 function getDistanceKm(
   lat1: number,
@@ -53,10 +99,10 @@ function getDistanceKm(
   const earthRadiusKm = 6371;
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);
-  const a = 
-    Math.sin(dLat /2)**2 +
-    Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
-  return 2 * earthRadiusKm * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * earthRadiusKm * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 function formatDistance(km: number): string {
@@ -65,48 +111,24 @@ function formatDistance(km: number): string {
   }
   return `約${km.toFixed(1)}km`;
 }
-// 仮の商品データ
-// const posts = [
-//   {
-//     id: '1',
-//     name: 'お弁当',
-//     price: '298円',
-//     originalPrice: '498円',
-//     store: 'スーパーA',
-//     discount: '40% OFF',
-//     image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600',
-//   },
-//   {
-//     id: '2',
-//     name: '焼きたてパンセット',
-//     price: '150円',
-//     originalPrice: '300円',
-//     store: 'パン屋B',
-//     discount: '50% OFF',
-//     image: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=600',
-//   },
-//   {
-//     id: '3',
-//     name: '新鮮野菜セット',
-//     price: '200円',
-//     originalPrice: '350円',
-//     store: 'スーパーC',
-//     discount: '43% OFF',
-//     image: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600',
-//   },
-// ];
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const topInset = Platform.OS === 'web' ? 0 : insets.top;
   const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
 
+  const [userId, setUserId] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
   const [stores, setStores] = useState<Store[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const [favoriteStoreIds, setFavoriteStoresIds]  = useState<string[]>([]);
-  const [selectedFavoriteStoreId, setSelectedFavoriteStoreId] = useState<string | null>(null);
+  const [favoriteStoreIds, setFavoriteStoreIds] = useState<string[]>([]);
+  const [favoriteNotice, setFavoriteNotice] = useState('');
+  const [showStoreManager, setShowStoreManager] = useState(false);
+
+  const [maxDistanceKm, setMaxDistanceKm] = useState<DistanceOption>(5);
 
   const [currentLocation, setCurrentLocation] = useState<{
     latitude: number;
@@ -167,7 +189,7 @@ export default function HomeScreen() {
     };
   }, []);
 
-  const GetCurrentLocation = () => {
+  const getCurrentLocation = (targetDistance: DistanceOption = maxDistanceKm) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setLocationMessage('この環境では位置情報を取得できません。');
       return;
@@ -183,17 +205,21 @@ export default function HomeScreen() {
           longitude: position.coords.longitude,
         };
         setCurrentLocation(location);
-        setLocationMessage('現在地をもとに5km圏内のお店の割引情報を表示しています');
+        setLocationMessage(
+          targetDistance === null
+            ? '近い順に表示中'
+            : `${targetDistance}km圏内を近い順に表示中`
+        );
         setIsGettingLocation(false);
       },
       (error) => {
         console.error('現在地の取得に失敗:', error);
-        if(error.code === error.PERMISSION_DENIED){
-          setLocationMessage('位置情報の利用が許可されていません。ブラウザの設定をご確認ください')
-        } else if(error.code === error.TIMEOUT){
-          setLocationMessage('現在地の取得がタイムアウトしました。もう一度お試しください。')
-        }else{
-          setLocationMessage('現在地を取得できませんでした。位置情報の設定や通信状態をご確認ください。')
+        if (error.code === error.PERMISSION_DENIED) {
+          setLocationMessage('位置情報の利用が許可されていません。');
+        } else if (error.code === error.TIMEOUT) {
+          setLocationMessage('位置情報の取得がタイムアウトしました。');
+        } else {
+          setLocationMessage('現在地を取得できませんでした。');
         }
         setIsGettingLocation(false);
       },
@@ -206,179 +232,219 @@ export default function HomeScreen() {
   };
 
   useEffect(() => {
-    GetCurrentLocation();
+    getCurrentLocation(5);
   }, []);
 
-  const toggleFavoriteStore = (storeId: string) => {
-    setFavoriteStoresIds((prev) => {
-      const exists = prev.includes(storeId);
-      const next = exists ? prev.filter((id) => id !==storeId) : [...prev,storeId];
-      if(exists && selectedFavoriteStoreId === storeId){
-        setSelectedFavoriteStoreId(null);
+  useEffect(() => {
+    if (!currentLocation) return;
+    setLocationMessage(
+      maxDistanceKm === null
+        ? '近い順に表示中'
+        : `${maxDistanceKm}km圏内を近い順に表示中`
+    );
+  }, [maxDistanceKm, currentLocation]);
+
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      setUserId(user ? user.uid : null);
+      setAuthChecked(true);
+      if (!user) {
+        setFavoriteStoreIds([]);
       }
-      return next;
     });
-  };
+    return () => unsubscribeAuth();
+  }, []);
 
-  const nearbyDeals = useMemo(() => {
-    const enriched = posts
-      .map((post) => {
-        const store = post.storeId
-          ? stores.find((s) => s.id === post.storeId) ?? null
-          : null;
+  useEffect(() => {
+    if (!userId) return;
 
-        const lat =
-          typeof store?.latitude === 'number'
-            ? store.latitude
-            : typeof post.latitude === 'number'
-            ? post.latitude
-            : null;
-        const lng =
-          typeof store?.longitude === 'number'
-            ? store.longitude
-            : typeof post.longitude === 'number'
-            ? post.longitude
-            : null;
+    const userRef = doc(db, 'users', userId);
+    const unsubscribeUser = onSnapshot(
+      userRef,
+      (snapshot) => {
+        const data = snapshot.data();
+        const ids = Array.isArray(data?.favoriteStoreIds)
+          ? data.favoriteStoreIds.filter((id): id is string => typeof id === 'string')
+          : [];
+        setFavoriteStoreIds(ids);
+      },
+      (error) => {
+        console.error('お気に入り店舗の取得エラー:', error);
+        setFavoriteNotice('お気に入り店舗の読み込みに失敗しました。');
+      }
+    );
 
-        const distanceKm =
-          currentLocation && lat !== null && lng !== null
-            ? getDistanceKm(
-                currentLocation.latitude,
-                currentLocation.longitude,
-                lat,
-                lng
-              )
-            : null;
+    return () => unsubscribeUser();
+  }, [userId]);
 
-        return {
-          post,
-          storeName: store?.name ?? '近くのお店・投稿',
-          distanceKm,
-        };
-      })
-      .filter(({ post, distanceKm }) => {
-        if (selectedFavoriteStoreId && post.storeId !== selectedFavoriteStoreId) {
-          return false;
-        }
-
-        if(currentLocation){
-          if(distanceKm === null || distanceKm > MAX_DISTANCE_KM){
-            return false;
-          }
-        }
-        return true;
-      });
-
-    if (currentLocation) {
-      return enriched.sort(
-        (a,b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity)
-      );
+  const toggleFavoriteStore = async (storeId: string) => {
+    if (!userId) {
+      setFavoriteNotice('お気に入りを保存するにはログインしてください。');
+      return;
     }
 
-    return enriched.sort((a, b) =>
+    const exists = favoriteStoreIds.includes(storeId);
+    const nextIds = exists
+      ? favoriteStoreIds.filter((id) => id !== storeId)
+      : [...favoriteStoreIds, storeId];
+
+    setFavoriteStoreIds(nextIds);
+    setFavoriteNotice('');
+
+    try {
+      await setDoc(
+        doc(db, 'users', userId),
+        { favoriteStoreIds: nextIds },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error('お気に入り店舗の保存エラー:', error);
+      setFavoriteNotice('お気に入り店舗の保存に失敗しました。');
+    }
+  };
+
+  const enrichedPosts = useMemo(() => {
+    const favoriteSet = new Set(favoriteStoreIds);
+
+    return posts.map((post) => {
+      const store = post.storeId
+        ? stores.find((s) => s.id === post.storeId) ?? null
+        : null;
+
+      const lat =
+        typeof store?.latitude === 'number'
+          ? store.latitude
+          : typeof post.latitude === 'number'
+          ? post.latitude
+          : null;
+      const lng =
+        typeof store?.longitude === 'number'
+          ? store.longitude
+          : typeof post.longitude === 'number'
+          ? post.longitude
+          : null;
+
+      const distanceKm =
+        currentLocation && lat !== null && lng !== null
+          ? getDistanceKm(
+              currentLocation.latitude,
+              currentLocation.longitude,
+              lat,
+              lng
+            )
+          : null;
+
+      const isFavorite =
+        (post.storeId ? favoriteSet.has(post.storeId) : false) ||
+        (store ? favoriteSet.has(store.id) : false);
+
+      return {
+        post,
+        store,
+        storeName: store?.name ?? '近くのお店・投稿',
+        imageUri: resolvePostImage(post, store),
+        distanceKm,
+        isFavorite,
+      };
+    });
+  }, [posts, stores, currentLocation, favoriteStoreIds]);
+
+  const sortByProximityOrDate = (items: typeof enrichedPosts) => {
+    if (currentLocation) {
+      return [...items].sort(
+        (a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity)
+      );
+    }
+    return [...items].sort((a, b) =>
       (b.post.postedAt ?? '').localeCompare(a.post.postedAt ?? '')
     );
-  }, [posts, stores, currentLocation, selectedFavoriteStoreId]);
+  };
+
+  const favoriteDeals = useMemo(() => {
+    if (!userId || favoriteStoreIds.length === 0) return [];
+    return sortByProximityOrDate(enrichedPosts.filter((item) => item.isFavorite));
+  }, [enrichedPosts, userId, favoriteStoreIds, currentLocation]);
+
+  const nearbyDeals = useMemo(() => {
+    const filtered = enrichedPosts.filter(({ distanceKm }) => {
+      if (!currentLocation || maxDistanceKm === null) return true;
+      return distanceKm !== null && distanceKm <= maxDistanceKm;
+    });
+    return sortByProximityOrDate(filtered);
+  }, [enrichedPosts, currentLocation, maxDistanceKm]);
+
+  const renderDealCard = (item: (typeof enrichedPosts)[number]) => {
+    const { post, storeName, imageUri, distanceKm } = item;
+    return (
+      <TouchableOpacity key={post.id} style={styles.postCard} activeOpacity={0.8}>
+        <Image source={{ uri: imageUri }} style={styles.postImage} />
+        <View style={styles.postInfo}>
+          <Text style={styles.discount}>
+            {post.discountRate ? `${post.discountRate}% OFF` : '割引中'}
+          </Text>
+          <Text style={styles.productName}>{post.productName}</Text>
+          <Text style={styles.storeName}>
+            📍 {storeName}
+            {distanceKm !== null ? `（${formatDistance(distanceKm)}）` : ''}
+          </Text>
+          <View style={styles.priceRow}>
+            <Text style={styles.price}>
+              {Number(post.discountPrice ?? 0).toLocaleString()}円
+            </Text>
+            {post.originalPrice ? (
+              <Text style={styles.originalPrice}>
+                {Number(post.originalPrice).toLocaleString()}円
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false}
-      contentContainerStyle={{
-        paddingBottom: 96 + bottomInset,
-      }}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 96 + bottomInset }}
+      >
+        <View style={[styles.headerRow, { paddingTop: Math.max(topInset + 16, 28) }]}>
+          <View style={styles.headerLeft}>
+            <Text style={styles.appName} numberOfLines={1}>
+              No discount No Life
+            </Text>
+            <Text style={styles.subtitle}>お得に買って、食品ロスを減らそう！</Text>
+          </View>
 
-        {/* ヘッダー */}
-        <View style={[styles.header, {paddingTop: Math.max(topInset + 20, 36) }]}>
-          <Text style={styles.appName}>食品ロス削減アプリ</Text>
-          <Text style={styles.subtitle}>
-            お得に買って、食品ロスを減らそう！
-          </Text>
-        </View>
-
-        {/* 検索欄
-        <View style={styles.searchBox}>
-          <Text style={styles.searchIcon}>🔍</Text>
-          <TextInput
-            style={styles.searchInput}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="商品やお店を検索"
-            placeholderTextColor="#999"
-          />
-        </View> */}
-
-        {/* メインメッセージ */}
-        <View style={styles.banner}>
-          <View style = {styles.bannerTopRow}>
-            <Text style={styles.bannerTitle}>
-              近くのお得を見つけよう！
+          <View style={styles.headerRight}>
+            <Text style={styles.headerBadgeTitle} numberOfLines={1}>
+              近隣情報🔍
             </Text>
             <Pressable
-              onPress={GetCurrentLocation}
+              onPress={() => getCurrentLocation(maxDistanceKm)}
               disabled={isGettingLocation}
               style={styles.locationBtn}
-              >
-                <Text style={styles.locationBtnText}>
-                  {isGettingLocation ? '取得中...' : '📍現在地更新'}
-                </Text>
+            >
+              <Text style={styles.locationBtnText} numberOfLines={1}>
+                {isGettingLocation ? '取得中...' : '📍 現在地更新'}
+              </Text>
             </Pressable>
           </View>
-          <Text style={styles.bannerText}>
-            近くのお店の割引情報をチェック
-          </Text>
         </View>
 
-        {/* お気に入り店舗 */}
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>お気に入り店舗</Text>
-            {selectedFavoriteStoreId ? (
-              <Pressable onPress={() => setSelectedFavoriteStoreId(null)}>
-                <Text style={styles.clearFilterText}>絞り込み解除</Text>
-              </Pressable>
-            ) : null}
+            <Text style={styles.sectionTitle}>お気に入り店舗の割引情報</Text>
+            <Pressable onPress={() => setShowStoreManager((prev) => !prev)}>
+              <Text style={styles.manageToggleText}>
+                {showStoreManager ? '店舗を閉じる' : '店舗を設定'}
+              </Text>
+            </Pressable>
           </View>
 
-          {favoriteStoreIds.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.favoriteList}
-            >
-              {favoriteStoreIds.map((store: any) => {
-                const isFiltering = selectedFavoriteStoreId === store.id;
-                return (
-                  <Pressable
-                    key={store.id}
-                    onPress={() =>
-                      setSelectedFavoriteStoreId(isFiltering ? null : store.id)
-                    }
-                    style={[
-                      styles.favoriteChip,
-                      isFiltering && styles.favoriteChipActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.favoriteChipText,
-                        isFiltering && styles.favoriteChipTextActive,
-                      ]}
-                    >
-                      ★ {store.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>
-                まだお気に入り店舗がありません。下のお店一覧の「☆」から追加できます。
-              </Text>
-            </View>
-          )}
+          {favoriteNotice ? <Text style={styles.noticeText}>{favoriteNotice}</Text> : null}
 
-          {stores.length > 0 ? (
+          {showStoreManager && stores.length > 0 ? (
             <View style={styles.storeToggleWrap}>
               {stores.map((store) => {
                 const isFav = favoriteStoreIds.includes(store.id);
@@ -402,10 +468,66 @@ export default function HomeScreen() {
               })}
             </View>
           ) : null}
-        </View>        
-        {/* 近くのお店の割引情報一覧 */}
+
+          {!authChecked || isLoading ? (
+            <View style={styles.emptyCard}>
+              <ActivityIndicator color="#2E7D32" />
+              <Text style={styles.emptyText}>読み込み中...</Text>
+            </View>
+          ) : !userId || favoriteStoreIds.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyText}>お気に入り店舗はありません</Text>
+            </View>
+          ) : favoriteDeals.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyText}>
+                お気に入り店舗の割引情報は現在ありません。
+              </Text>
+            </View>
+          ) : (
+            favoriteDeals.map(renderDealCard)
+          )}
+        </View>
+
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>近くのお店の割引情報</Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>
+              近くのお店の割引情報
+              {maxDistanceKm !== null ? `（${maxDistanceKm}km以内）` : ''}
+            </Text>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterRow}
+          >
+            {DISTANCE_OPTIONS.map((option) => {
+              const isActive = maxDistanceKm === option;
+              const label = option === null ? 'すべて' : `${option}km以内`;
+              return (
+                <Pressable
+                  key={option === null ? 'all' : `${option}km`}
+                  onPress={() => setMaxDistanceKm(option)}
+                  style={[styles.filterChip, isActive && styles.filterChipActive]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      isActive && styles.filterChipTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {locationMessage ? (
+            <Text style={styles.locationStatusText}>{locationMessage}</Text>
+          ) : null}
 
           {isLoading ? (
             <View style={styles.emptyCard}>
@@ -415,163 +537,128 @@ export default function HomeScreen() {
           ) : nearbyDeals.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyText}>
-                表示できる割引情報がまだありません。
+                {currentLocation && maxDistanceKm !== null
+                  ? `現在地から${maxDistanceKm}km以内の割引情報は見つかりませんでした。`
+                  : '表示できる割引情報がまだありません。'}
               </Text>
             </View>
           ) : (
-            nearbyDeals.map(({ post, storeName, distanceKm }) => (
-              <TouchableOpacity
-                key={post.id}
-                style={styles.postCard}
-                activeOpacity={0.8}
-              >
-                <Image
-                  source={{ uri: post.image || DEFALT_FOOD_IMAGE }}
-                  style={styles.postImage}
-                />
-
-                <View style={styles.postInfo}>
-                  <Text style={styles.discount}>
-                    {post.discountRate ? `${post.discountRate}% OFF` : '割引中'}
-                  </Text>
-
-                  <Text style={styles.productName}>{post.productName}</Text>
-
-                  <Text style={styles.storeName}>
-                    📍 {storeName}
-                    {distanceKm !== null ? `（${formatDistance(distanceKm)}）` : ''}
-                  </Text>
-
-                  <View style={styles.priceRow}>
-                    <Text style={styles.price}>
-                      {Number(post.discountPrice ?? 0).toLocaleString()}円
-                    </Text>
-                    {post.originalPrice ? (
-                      <Text style={styles.originalPrice}>
-                        {Number(post.originalPrice).toLocaleString()}円
-                      </Text>
-                    ) : null}
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))
+            nearbyDeals.map(renderDealCard)
           )}
         </View>
-        
-        <Text style={styles.footer}>
-          みんなで食品ロスを減らしましょう！
-        </Text>
+
+        <Text style={styles.footer}>みんなで食品ロスを減らしましょう！</Text>
       </ScrollView>
     </View>
   );
-};
-
+}
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F7F9F5',
   },
-  header: {
-    paddingTop: 60,
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingBottom: 20,
+    paddingBottom: 14,
+    gap: 10,
+  },
+  headerLeft: {
+    flex: 1,
+    minWidth: 0,
   },
   appName: {
-    fontSize: 25,
+    fontSize: 27,
     fontWeight: 'bold',
     color: '#2E7D32',
   },
   subtitle: {
-    fontSize: 14,
+    fontSize: 12,
     color: '#666',
-    marginTop: 6,
+    marginTop: 4,
   },
-  banner: {
-    backgroundColor: '#E5F3DF',
-    margin: 20,
-    padding: 20,
-    borderRadius: 16,
-  },
-  bannerTopRow:{
-    flexDirection: 'row',
+  headerRight: {
+    flexShrink: 0,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  bannerTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#2E7D32',
-    flex: 1,
-  },
-  bannerText: {
-    fontSize: 13,
-    color: '#527052',
-    marginTop: 8,
-  },
-  locationBtn:{
-    backgroundColor:'#FFFFFF',
+    backgroundColor: '#E5F3DF',
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 8,
+    borderRadius: 12,
+    gap: 6,
+  },
+  headerBadgeTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#2E7D32',
+  },
+  locationBtn: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: '#C5E1B9',
   },
   locationBtnText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     color: '#2E7D32',
   },
   section: {
     paddingHorizontal: 20,
-    marginBottom:20,
+    marginBottom: 18,
   },
-  sectionHeaderRow:{
-    flexDirection:'row',
-    alignItems:'center',
-    justifyContent:'space-between',
-    marginBottom:12,
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
   },
   sectionTitle: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: 'bold',
     color: '#333',
-    marginBottom: 12,
   },
-  clearFilterText:{
-    fontSize:13,
-    fontWeight:700,
-    color:'#2E7D32',
-    marginBottom:12,
-  },
-  favoriteList:{
-    gap:8,
-    paddingBottom:10,
-  },
-  favoriteChip:{
-    backgroundColor:'#FFFFFF',
-    borderWidth:1,
-    borderColor:'#D7DDD5',
-    paddingHorizontal:14,
-    paddingVertical:8,
-    borderRadius:999,
-  },
-  favoriteChipActive: {
-    backgroundColor: '#2E7D32',
-    borderColor: '#2E7D32',
-  },
-  favoriteChipText: {
-    fontSize: 13,
+  manageToggleText: {
+    fontSize: 12,
     fontWeight: '700',
     color: '#2E7D32',
   },
-  favoriteChipTextActive: {
+  filterRow: {
+    gap: 8,
+    paddingBottom: 10,
+  },
+  filterChip: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D7DDD5',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  filterChipActive: {
+    backgroundColor: '#2E7D32',
+    borderColor: '#2E7D32',
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2E7D32',
+  },
+  filterChipTextActive: {
     color: '#FFFFFF',
+  },
+  locationStatusText: {
+    fontSize: 12,
+    color: '#527052',
+    marginBottom: 10,
   },
   storeToggleWrap: {
     gap: 8,
-    marginTop: 6,
+    marginBottom: 12,
   },
   storeToggleCard: {
     flexDirection: 'row',
@@ -606,15 +693,15 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: '#E59A1C',
   },
-  emptyCard:{
+  emptyCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
-    padding:20,
+    padding: 16,
     alignItems: 'center',
-    gap:8,
+    gap: 8,
   },
-  emptyText:{
-    fontSize:13,
+  emptyText: {
+    fontSize: 13,
     color: '#666',
     textAlign: 'center',
   },
@@ -622,13 +709,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#fff',
     borderRadius: 14,
-    marginBottom: 15,
+    marginBottom: 12,
     overflow: 'hidden',
     elevation: 2,
   },
   postImage: {
-    width: 120,
-    height: 140,
+    width: 112,
+    height: 124,
     backgroundColor: '#eee',
   },
   postInfo: {
@@ -639,26 +726,26 @@ const styles = StyleSheet.create({
   discount: {
     color: '#E53935',
     fontWeight: 'bold',
-    fontSize: 13,
+    fontSize: 12,
   },
   productName: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: 'bold',
     color: '#333',
-    marginTop: 5,
+    marginTop: 4,
   },
   storeName: {
     fontSize: 12,
     color: '#777',
-    marginTop: 6,
+    marginTop: 5,
   },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 8,
+    marginTop: 7,
   },
   price: {
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: 'bold',
     color: '#E53935',
     marginRight: 8,
@@ -671,7 +758,12 @@ const styles = StyleSheet.create({
   footer: {
     textAlign: 'center',
     color: '#888',
-    marginVertical: 25,
+    marginVertical: 20,
     fontSize: 13,
+  },
+  noticeText: {
+    fontSize: 12,
+    color: '#C62828',
+    marginBottom: 8,
   },
 });
