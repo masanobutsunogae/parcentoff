@@ -24,6 +24,7 @@ import {
   doc,
   onSnapshot,
   setDoc,
+  Timestamp,
   updateDoc,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
@@ -88,6 +89,33 @@ type Post = {
   latitude?: number;
   longitude?: number;
   comments?: PostComment[];
+  expiresAt?: Timestamp | null;
+};
+
+const formatDateInput = (date: Date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const formatTimeInput = (date: Date) =>
+  `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+
+const getDefaultExpiry = () => new Date(Date.now() + 168 * 60 * 60 * 1000);
+
+const formatRemainingTime = (milliseconds: number) => {
+  if (milliseconds <= 0) return '期限切れ';
+  if (milliseconds < 60 * 60 * 1000) {
+    return `残り約${Math.max(1, Math.ceil(milliseconds / 60000))}分`;
+  }
+  return `残り約${Math.floor(milliseconds / (60 * 60 * 1000))}時間`;
+};
+
+// Firestore Timestampから、投稿の閲覧時点での削除までの時間を表示します。
+const getPostRemainingTime = (post: Post) => {
+  if (!post.expiresAt) return '削除予定なし';
+  return formatRemainingTime(post.expiresAt.toDate().getTime() - Date.now());
 };
 
 export default function SearchScreen() {
@@ -138,6 +166,7 @@ export default function SearchScreen() {
   const [isSendingComment, setIsSendingComment] = useState(false);
   const [isPickingLocation, setIsPickingLocation] = useState(false);
   const [unregisteredLocation, setUnregisteredLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [draftPinLocation, setDraftPinLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
   const [currentLocation, setCurrentLocation] = useState<{ latitude: number; longitude: number } | null>(null);
@@ -353,6 +382,10 @@ export default function SearchScreen() {
   const [selectedImageMimeType, setSelectedImageMimeType] = useState<string>('image/jpeg');
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
   const [showPreviewMessage, setShowPreviewMessage] = useState(false);
+  // 新規投稿の削除予定日時。初期値はフォームを開いた時点から7日後です。
+  const [expiryDate, setExpiryDate] = useState(() => formatDateInput(getDefaultExpiry()));
+  const [expiryTime, setExpiryTime] = useState(() => formatTimeInput(getDefaultExpiry()));
+  const [previewRemainingText, setPreviewRemainingText] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -393,10 +426,14 @@ export default function SearchScreen() {
     const unsubscribePosts = onSnapshot(
       collection(db, 'posts'),
       (snapshot) => {
-        const postList = snapshot.docs.map((document) => ({
-          ...document.data(),
-          id: document.id,
-        })) as Post[];
+        const now = Date.now();
+        const postList = snapshot.docs
+          .map((document) => ({
+            ...document.data(),
+            id: document.id,
+          }))
+          // TTLによるFirestore削除が反映されるまでの間も、期限切れ投稿は画面に出しません。
+          .filter((post: any) => !post.expiresAt?.toDate || post.expiresAt.toDate().getTime() > now) as Post[];
 
         setPosts(postList);
       },
@@ -505,6 +542,10 @@ export default function SearchScreen() {
 
   const openPostForm = (store: Store) => {
     setEditingPostId(null);
+    const defaultExpiry = getDefaultExpiry();
+    setExpiryDate(formatDateInput(defaultExpiry));
+    setExpiryTime(formatTimeInput(defaultExpiry));
+    setPreviewRemainingText('');
     setSelectedImageUri(null);
     setExistingImageUrl(null);
     setSelectedImageMimeType('image/jpeg');
@@ -516,17 +557,28 @@ export default function SearchScreen() {
   };
 
   const startUnregisteredPost = () => {
+    setDraftPinLocation(null);
     setIsPickingLocation(true);
     setSaveMessage('');
   };
 
+  const selectUnregisteredPostLocation = (latitude: number, longitude: number) => {
+    setDraftPinLocation({ latitude, longitude });
+    setIsPickingLocation(false);
+  };
+
   const openUnregisteredPostForm = (latitude: number, longitude: number) => {
     setEditingPostId(null);
+    const defaultExpiry = getDefaultExpiry();
+    setExpiryDate(formatDateInput(defaultExpiry));
+    setExpiryTime(formatTimeInput(defaultExpiry));
+    setPreviewRemainingText('');
     setSelectedImageUri(null);
     setExistingImageUrl(null);
     setSelectedImageMimeType('image/jpeg');
     setSelectedStore(null);
     setUnregisteredLocation({ latitude, longitude });
+    setDraftPinLocation(null);
     setIsPickingLocation(false);
     setShowPreviewMessage(false);
     setSaveMessage('');
@@ -550,6 +602,7 @@ export default function SearchScreen() {
     setDescription(post.description ?? '');
     setSaveMessage('');
     setShowPreviewMessage(false);
+    setPreviewRemainingText('');
     setScreen('form');
   };
 
@@ -595,7 +648,7 @@ export default function SearchScreen() {
     }
   };
 
-  const savePost = async () => {
+  const showPostPreview = () => {
     if (!productName.trim() || !originalPrice || !discountPrice || discountRate === null) {
       setSaveMessage('商品名・通常価格・値引き価格を正しく入力してください。');
       return;
@@ -605,10 +658,55 @@ export default function SearchScreen() {
       return;
     }
 
+    if (!editingPostId) {
+      const expiresAtDate = new Date(`${expiryDate}T${expiryTime}:00`);
+      const remainingMilliseconds = expiresAtDate.getTime() - Date.now();
+      if (
+        !Number.isFinite(expiresAtDate.getTime()) ||
+        remainingMilliseconds <= 0 ||
+        remainingMilliseconds > 168 * 60 * 60 * 1000
+      ) {
+        setSaveMessage('削除予定日時は現在より後、7日以内に設定してください。');
+        setShowPreviewMessage(false);
+        return;
+      }
+      setPreviewRemainingText(formatRemainingTime(remainingMilliseconds));
+    } else {
+      setPreviewRemainingText('編集では削除予定日時を変更しません');
+    }
+
+    setSaveMessage('');
+    setShowPreviewMessage(true);
+  };
+
+  const savePost = async () => {
+    if (!productName.trim() || !originalPrice || !discountPrice || discountRate === null) {
+      setSaveMessage('商品名・通常価格・値引き価格を正しく入力してください。');
+      return;
+    }
+    if (!selectedStore && !unregisteredLocation) {
+      setSaveMessage('投稿する場所を地図上で選択してください。');
+      return;
+    }
+    const expiresAtDate = new Date(`${expiryDate}T${expiryTime}:00`);
+    const remainingMilliseconds = expiresAtDate.getTime() - Date.now();
+    const maxExpiryMilliseconds = 168 * 60 * 60 * 1000;
+    if (
+      !editingPostId &&
+      (!Number.isFinite(expiresAtDate.getTime()) ||
+        remainingMilliseconds <= 0 ||
+        remainingMilliseconds > maxExpiryMilliseconds)
+    ) {
+      setShowPreviewMessage(false);
+      setSaveMessage('削除予定日時は現在より後、7日以内に設定してください。');
+      return;
+    }
+
     setIsSaving(true);
     setSaveMessage('');
     try {
       let imageUrl = existingImageUrl ?? undefined;
+      let imagePath: string | undefined;
       if (selectedImageUri) {
         const currentUid = uid ?? auth.currentUser?.uid;
         if (!currentUid) {
@@ -616,7 +714,8 @@ export default function SearchScreen() {
         }
         const imageBlob = await (await fetch(selectedImageUri)).blob();
         const extension = selectedImageMimeType.split('/')[1]?.replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
-        const imageRef = ref(storage, `posts/${currentUid}/${Date.now()}.${extension}`);
+        imagePath = `posts/${currentUid}/${Date.now()}.${extension}`;
+        const imageRef = ref(storage, imagePath);
         await uploadBytes(imageRef, imageBlob, { contentType: selectedImageMimeType });
         imageUrl = await getDownloadURL(imageRef);
       }
@@ -629,6 +728,7 @@ export default function SearchScreen() {
         discountRate,
         description: description.trim(),
         ...(imageUrl ? { imageUrl } : {}),
+        ...(imagePath ? { imagePath } : {}),
         ...(selectedStore ? {} : {
           latitude: unregisteredLocation!.latitude,
           longitude: unregisteredLocation!.longitude,
@@ -641,9 +741,14 @@ export default function SearchScreen() {
           updatedAt: new Date().toISOString(),
         });
       } else {
+        const postedAt = new Date();
+        // 指定した削除予定日時をFirestore TTL用Timestampとして保存します。
+        const expiresAt = new Date(`${expiryDate}T${expiryTime}:00`);
         await addDoc(collection(db, 'posts'), {
           ...postData,
-          postedAt: new Date().toISOString(),
+          postedAt: postedAt.toISOString(),
+          // Firestore TTLの対象フィールド（Timestamp型）
+          expiresAt: Timestamp.fromDate(expiresAt),
         });
       }
       setProductName('');
@@ -657,6 +762,7 @@ export default function SearchScreen() {
       setUnregisteredLocation(null);
       setEditingPostId(null);
       setShowPreviewMessage(false);
+      setPreviewRemainingText('');
       setScreen('map');
       setSaveMessage(editingPostId ? '投稿を更新しました。' : '投稿を保存しました。');
     } catch (error) {
@@ -711,6 +817,10 @@ export default function SearchScreen() {
     // 地図コンポーネントはアンマウントせず非表示にするため、戻った際も地図の位置を保ちます。
     setScreen('map');
     setEditingPostId(null);
+    const defaultExpiry = getDefaultExpiry();
+    setExpiryDate(formatDateInput(defaultExpiry));
+    setExpiryTime(formatTimeInput(defaultExpiry));
+    setPreviewRemainingText('');
     setProductName('');
     setOriginalPrice('');
     setDiscountPrice('');
@@ -953,6 +1063,11 @@ export default function SearchScreen() {
             <Text style={{ color: '#805A16', fontWeight: 'bold', textAlign: 'center' }}>投稿したい場所を地図上でタップしてください</Text>
           </View>
         ) : null}
+        {draftPinLocation && !isPickingLocation ? (
+          <View style={{ position: 'absolute', top: 74, left: 16, right: 16, zIndex: 1200, backgroundColor: '#FFF6E5', borderRadius: 9, padding: 10 }}>
+            <Text style={{ color: '#805A16', fontWeight: 'bold', textAlign: 'center' }}>オレンジのマーカーをタップすると「投稿する」ボタンが表示されます</Text>
+          </View>
+        ) : null}
 
         <Pressable
           onPress={() => setIsSearchPanelOpen((open) => !open)}
@@ -1002,6 +1117,7 @@ export default function SearchScreen() {
                       {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={{ width: 88, height: 64, borderRadius: 7, marginBottom: 5 }} resizeMode="cover" /> : null}
                       <Text style={{ color: '#243024', fontWeight: 'bold' }}>{post.productName}</Text>
                       <Text style={{ color: '#687468', fontSize: 12 }}>{store?.name ?? '店舗未登録'} ・ {post.discountPrice.toLocaleString()}円（{post.discountRate}% OFF）</Text>
+                      <Text style={{ color: '#B8751F', fontSize: 12, fontWeight: '600' }}>削除まで：{getPostRemainingTime(post)}</Text>
                       {!location ? <Text style={{ color: '#A16A22', fontSize: 11 }}>位置情報がないため地図に移動できません</Text> : null}
                     </Pressable>
                   );
@@ -1050,6 +1166,7 @@ export default function SearchScreen() {
                 <Pressable key={post.id} onPress={() => moveToLocation(location)} style={{ paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#EEF1EC' }}>
                   <Text style={{ color: '#243024', fontWeight: 'bold' }}>{post.productName}</Text>
                   <Text style={{ color: '#687468', fontSize: 12 }}>{post.discountPrice.toLocaleString()}円 ・ 現在地から約{distance < 1 ? `${Math.round(distance * 1000)}m` : `${distance.toFixed(1)}km`}</Text>
+                  <Text style={{ color: '#B8751F', fontSize: 12, fontWeight: '600' }}>削除まで：{getPostRemainingTime(post)}</Text>
                 </Pressable>
               ))
             ) : <Text style={{ color: '#687468', fontSize: 12 }}>現在地から5km以内に投稿はありません。</Text>}
@@ -1077,7 +1194,7 @@ export default function SearchScreen() {
             <MapCenterUpdater location={mapFocus} />
             <ZoomButtons />
             {isPickingLocation ? (
-              <MapClickHandler onSelect={openUnregisteredPostForm} />
+              <MapClickHandler onSelect={selectUnregisteredPostLocation} />
             ) : null}
             <TileLayer
               attribution="&copy; OpenStreetMap contributors"
@@ -1135,6 +1252,35 @@ export default function SearchScreen() {
                       <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>
                         この場所に商品を投稿
                       </Text>
+                    </Pressable>
+                  </View>
+                </Popup>
+              </CircleMarker>
+            ) : null}
+
+            {draftPinLocation ? (
+              <CircleMarker
+                center={[draftPinLocation.latitude, draftPinLocation.longitude]}
+                radius={11}
+                pathOptions={{ color: '#FFFFFF', weight: 3, fillColor: '#F39C35', fillOpacity: 1 }}
+              >
+                <Popup>
+                  <View style={{ minWidth: 170, gap: 8 }}>
+                    <Text style={{ fontWeight: 'bold', fontSize: 15 }}>投稿する場所</Text>
+                    <Text style={{ fontSize: 12, color: '#596659' }}>
+                      この位置に店舗を登録せず商品を投稿できます。
+                    </Text>
+                    <Pressable
+                      onPress={() => openUnregisteredPostForm(draftPinLocation.latitude, draftPinLocation.longitude)}
+                      style={{ backgroundColor: '#F39C35', paddingVertical: 9, paddingHorizontal: 12, borderRadius: 8, alignItems: 'center' }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>この場所に商品を投稿</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setDraftPinLocation(null)}
+                      style={{ paddingVertical: 5, alignItems: 'center' }}
+                    >
+                      <Text style={{ color: '#687468', fontSize: 12 }}>このピンを取り消す</Text>
                     </Pressable>
                   </View>
                 </Popup>
@@ -1247,7 +1393,7 @@ export default function SearchScreen() {
               </View>
               <ScrollView
                 style={{ flexShrink: 1 }}
-                contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 40, gap: 12 }}
+                contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 104, gap: 12 }}
                 showsVerticalScrollIndicator
                 nestedScrollEnabled
               >
@@ -1311,6 +1457,7 @@ export default function SearchScreen() {
                           <Text style={{ color: '#596659' }}>通常価格：{post.originalPrice.toLocaleString()}円</Text>
                           <Text style={{ color: '#596659' }}>値引き価格：{post.discountPrice.toLocaleString()}円</Text>
                           <Text style={{ color: '#E05252', fontWeight: 'bold' }}>{post.discountRate}% OFF</Text>
+                          <Text style={{ color: '#B8751F', fontWeight: '600', fontSize: 13 }}>削除まで：{getPostRemainingTime(post)}</Text>
                           {post.description ? <Text style={{ color: '#596659' }}>{post.description}</Text> : null}
                           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 3 }}>
                             <Pressable
@@ -1319,10 +1466,10 @@ export default function SearchScreen() {
                             >
                               <Text style={{ color: '#2878E5', fontWeight: 'bold' }}>💬 コメント ({post.comments?.length ?? 0})</Text>
                             </Pressable>
-                            <Pressable onPress={() => { setSelectedMapStore(null); openEditPostForm(post); }} style={{ backgroundColor: '#EAF4E9', paddingVertical: 8, paddingHorizontal: 14, borderRadius: 7 }}>
+                            <Pressable onPress={() => { setSelectedMapStore(null); openEditPostForm(post); }} style={{ backgroundColor: '#EAF4E9', paddingVertical: 9, paddingHorizontal: 16, minWidth: 68, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 7 }}>
                               <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
                             </Pressable>
-                            <Pressable onPress={() => { setSelectedMapStore(null); deletePost(post); }} disabled={isDeleting} style={{ backgroundColor: '#FCE9E7', paddingVertical: 8, paddingHorizontal: 14, borderRadius: 7, opacity: isDeleting ? 0.5 : 1 }}>
+                            <Pressable onPress={() => { setSelectedMapStore(null); deletePost(post); }} disabled={isDeleting} style={{ backgroundColor: '#FCE9E7', paddingVertical: 9, paddingHorizontal: 16, minWidth: 68, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 7, opacity: isDeleting ? 0.5 : 1 }}>
                               <Text style={{ color: '#B34B42', fontWeight: 'bold' }}>削除</Text>
                             </Pressable>
                           </View>
@@ -1341,6 +1488,7 @@ export default function SearchScreen() {
                     <Text style={{ color: '#596659' }}>通常価格：{selectedMapPost.originalPrice.toLocaleString()}円</Text>
                     <Text style={{ color: '#596659' }}>値引き価格：{selectedMapPost.discountPrice.toLocaleString()}円</Text>
                     <Text style={{ color: '#E05252', fontWeight: 'bold' }}>{selectedMapPost.discountRate}% OFF</Text>
+                    <Text style={{ color: '#B8751F', fontWeight: '600', fontSize: 13 }}>削除まで：{getPostRemainingTime(selectedMapPost)}</Text>
                     {selectedMapPost.description ? <Text style={{ color: '#596659' }}>{selectedMapPost.description}</Text> : null}
                     <Pressable
                       onPress={() => { setCommentText(''); setCommentTargetPostId(selectedMapPost.id); }}
@@ -1348,11 +1496,11 @@ export default function SearchScreen() {
                     >
                       <Text style={{ color: '#2878E5', fontWeight: 'bold' }}>💬 コメント ({selectedMapPost.comments?.length ?? 0})</Text>
                     </Pressable>
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                      <Pressable onPress={() => { const post = selectedMapPost; setSelectedMapPost(null); openEditPostForm(post); }} style={{ backgroundColor: '#EAF4E9', paddingVertical: 9, paddingHorizontal: 16, borderRadius: 7 }}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                      <Pressable onPress={() => { const post = selectedMapPost; setSelectedMapPost(null); openEditPostForm(post); }} style={{ backgroundColor: '#EAF4E9', paddingVertical: 9, paddingHorizontal: 16, minWidth: 68, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 7 }}>
                         <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
                       </Pressable>
-                      <Pressable onPress={() => { const post = selectedMapPost; setSelectedMapPost(null); deletePost(post); }} disabled={isDeleting} style={{ backgroundColor: '#FCE9E7', paddingVertical: 9, paddingHorizontal: 16, borderRadius: 7, opacity: isDeleting ? 0.5 : 1 }}>
+                      <Pressable onPress={() => { const post = selectedMapPost; setSelectedMapPost(null); deletePost(post); }} disabled={isDeleting} style={{ backgroundColor: '#FCE9E7', paddingVertical: 9, paddingHorizontal: 16, minWidth: 68, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 7, opacity: isDeleting ? 0.5 : 1 }}>
                         <Text style={{ color: '#B34B42', fontWeight: 'bold' }}>削除</Text>
                       </Pressable>
                     </View>
@@ -1373,7 +1521,7 @@ export default function SearchScreen() {
             }
           }}
           accessibilityRole="button"
-          accessibilityLabel="地図にピンを置いて商品を投稿"
+          accessibilityLabel="投稿場所のマーカーを地図に置く"
           style={{
             position: 'absolute', right: 22, bottom: 156, width: 54, height: 54,
             borderRadius: 27, backgroundColor: isPickingLocation ? '#F39C35' : '#FFFFFF',
@@ -1520,6 +1668,37 @@ export default function SearchScreen() {
             />
           </View>
 
+          {!editingPostId ? (
+            <View style={{ backgroundColor: '#FFFFFF', borderRadius: 10, padding: 13, gap: 8, borderWidth: 1, borderColor: '#E1E7DF' }}>
+              <Text style={{ fontWeight: 'bold', color: '#243024' }}>投稿の自動削除</Text>
+              <Text style={{ color: '#596659', fontSize: 13 }}>削除する日付と時刻を指定してください。投稿時点から7日以内で設定できます。初期設定は7日後です。</Text>
+              <Text style={{ color: '#596659', fontSize: 12 }}>削除する日付</Text>
+              <TextInput
+                value={expiryDate}
+                onChangeText={(value) => { setExpiryDate(value); setShowPreviewMessage(false); }}
+                {...({ type: 'date' } as any)}
+                placeholder="YYYY-MM-DD"
+                style={inputStyle}
+              />
+              <Text style={{ color: '#596659', fontSize: 12 }}>削除する時刻</Text>
+              <TextInput
+                value={expiryTime}
+                onChangeText={(value) => { setExpiryTime(value); setShowPreviewMessage(false); }}
+                {...({ type: 'time' } as any)}
+                placeholder="HH:MM"
+                style={inputStyle}
+              />
+              <Text style={{ color: '#287A3B', fontSize: 13 }}>
+                削除予定：{expiryDate && expiryTime ? `${expiryDate} ${expiryTime}` : '未設定'}
+              </Text>
+              <Text style={{ color: '#687368', fontSize: 12 }}>残り時間は「投稿内容を確認する」を押した時点で計算します。</Text>
+            </View>
+          ) : (
+            <View style={{ backgroundColor: '#F2F5F0', borderRadius: 10, padding: 12 }}>
+              <Text style={{ color: '#596659', fontSize: 13 }}>投稿を編集しても、設定済みの削除予定日時は変更されません。</Text>
+            </View>
+          )}
+
           <View style={{ backgroundColor: '#FFFFFF', borderRadius: 10, padding: 13, gap: 9, borderWidth: 1, borderColor: '#E1E7DF' }}>
             <Text style={{ fontWeight: 'bold', color: '#243024' }}>商品写真（任意）</Text>
             {(selectedImageUri || existingImageUrl) ? (
@@ -1548,8 +1727,28 @@ export default function SearchScreen() {
             <Text style={{ color: '#687368', fontSize: 12 }}>選択した写真はFirebase Storageに保存され、投稿に表示されます。</Text>
           </View>
 
+          {showPreviewMessage ? (
+            <View style={{ backgroundColor: '#FFF6E5', borderRadius: 9, padding: 12, gap: 7 }}>
+              <Text style={{ color: '#805A16', fontWeight: 'bold' }}>投稿内容の確認</Text>
+              <Text style={{ color: '#5F512F' }}>
+                {`${productName}：${originalPrice}円 → ${discountPrice}円（${discountRate}% OFF）`}
+              </Text>
+              {!editingPostId ? (
+                <>
+                  <Text style={{ color: '#5F512F' }}>削除予定：{expiryDate} {expiryTime}</Text>
+                  <Text style={{ color: '#805A16', fontWeight: 'bold', fontSize: 16 }}>{previewRemainingText}</Text>
+                </>
+              ) : (
+                <Text style={{ color: '#5F512F' }}>{previewRemainingText}</Text>
+              )}
+              <Pressable onPress={() => setShowPreviewMessage(false)} style={{ alignSelf: 'flex-start', paddingVertical: 4 }}>
+                <Text style={{ color: '#2878A5', fontWeight: 'bold' }}>入力内容を修正する</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           <Pressable
-            onPress={savePost}
+            onPress={() => { if (showPreviewMessage) { void savePost(); } else { showPostPreview(); } }}
             disabled={isSaving}
             style={{
               backgroundColor: '#35A853',
@@ -1560,20 +1759,9 @@ export default function SearchScreen() {
             }}
           >
             <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 16 }}>
-              {isSaving ? (editingPostId ? '更新中...' : '投稿中...') : (editingPostId ? '変更を保存' : '投稿する')}
+              {isSaving ? (editingPostId ? '更新中...' : '投稿中...') : (showPreviewMessage ? (editingPostId ? 'この内容で更新する' : 'この内容で投稿する') : '投稿内容を確認する')}
             </Text>
           </Pressable>
-
-          {showPreviewMessage ? (
-            <View style={{ backgroundColor: '#FFF6E5', borderRadius: 9, padding: 12, gap: 5 }}>
-              <Text style={{ color: '#805A16', fontWeight: 'bold' }}>入力内容の確認</Text>
-              <Text style={{ color: '#5F512F' }}>
-                {productName.trim() && originalPrice && discountPrice && discountRate !== null
-                  ? `${productName}：${originalPrice}円 → ${discountPrice}円（${discountRate}% OFF）`
-                  : '商品名・通常価格・値引き価格を正しく入力してください。'}
-              </Text>
-            </View>
-          ) : null}
           {saveMessage ? (
             <Text style={{ color: saveMessage.includes('しました') ? '#287A3B' : '#B34B42' }}>{saveMessage}</Text>
           ) : null}
