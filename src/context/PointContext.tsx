@@ -7,6 +7,7 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { auth, db } from '../../firebaseConfig';
 
 type PointContextType = {
@@ -15,13 +16,29 @@ type PointContextType = {
   spendPoints: (amount: number) => boolean;
 };
 
+type PointNotice = {
+  text: string;
+  type: 'gain' | 'spend';
+};
+
 const PointContext = createContext<PointContextType | undefined>(undefined);
 
 export function PointProvider({ children }: { children: React.ReactNode }) {
   const [uid, setUid] = useState<string | null>(null);
   const [points, setPoints] = useState<number>(1250);
+  const [notice, setNotice] = useState<PointNotice | null>(null);
+
   const latestPointsRef = useRef<number>(1250);
   const isWritingRef = useRef<boolean>(false);
+
+  // 通知を3秒後に自動で消す
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => {
+      setNotice(null);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   // ① 匿名認証
   useEffect(() => {
@@ -68,7 +85,6 @@ export function PointProvider({ children }: { children: React.ReactNode }) {
     const unsubscribeSnap = onSnapshot(
       userRef,
       (docSnap) => {
-        // 書き込み処理の途中は古いスナップショットでの上書きをスキップ
         if (isWritingRef.current) return;
 
         if (docSnap.exists()) {
@@ -88,12 +104,17 @@ export function PointProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribeSnap();
   }, [uid]);
 
-  // ③ ポイント加算
+  // ③ ポイント加算 ＋ 獲得通知（投稿 +100pt / コメント +50pt 共通）
   const addPoints = (amount: number) => {
     if (amount <= 0) return;
     const nextPoints = latestPointsRef.current + amount;
     latestPointsRef.current = nextPoints;
     setPoints(nextPoints);
+
+    setNotice({
+      type: 'gain',
+      text: `🌱 +${amount.toLocaleString()} エコポイント獲得！（現在 ${nextPoints.toLocaleString()} pt）`,
+    });
 
     if (!uid) return;
     isWritingRef.current = true;
@@ -111,7 +132,7 @@ export function PointProvider({ children }: { children: React.ReactNode }) {
       });
   };
 
-  // ④ ポイント消費
+  // ④ ポイント消費 ＋ 利用通知（ゲームでのアイテム交換）
   const spendPoints = (amount: number): boolean => {
     const currentPoints = latestPointsRef.current;
     const cost = Number(amount) || 0;
@@ -123,6 +144,13 @@ export function PointProvider({ children }: { children: React.ReactNode }) {
     const nextPoints = Math.max(0, currentPoints - cost);
     latestPointsRef.current = nextPoints;
     setPoints(nextPoints);
+
+    if (cost > 0) {
+      setNotice({
+        type: 'spend',
+        text: `🎁 ${cost.toLocaleString()} pt を使いました（残り ${nextPoints.toLocaleString()} pt）`,
+      });
+    }
 
     if (uid && cost > 0) {
       isWritingRef.current = true;
@@ -150,7 +178,22 @@ export function PointProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <PointContext.Provider value={value}>
-      {children}
+      <View style={styles.wrapper}>
+        {children}
+
+        {/* 全画面共通の統一トースト通知（色付き背景＋白文字・3秒で自動消去） */}
+        {notice && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.toastContainer,
+              notice.type === 'gain' ? styles.toastGain : styles.toastSpend,
+            ]}
+          >
+            <Text style={styles.toastText}>{notice.text}</Text>
+          </View>
+        )}
+      </View>
     </PointContext.Provider>
   );
 }
@@ -162,3 +205,36 @@ export function usePoints() {
   }
   return context;
 }
+
+const styles = StyleSheet.create({
+  wrapper: {
+    flex: 1,
+  },
+  toastContainer: {
+    position: 'absolute',
+    top: 74,
+    left: 16,
+    right: 16,
+    zIndex: 9999,
+    elevation: 8,
+    borderRadius: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 5,
+  },
+  toastGain: {
+    backgroundColor: '#287A3B',
+  },
+  toastSpend: {
+    backgroundColor: '#D97706',
+  },
+  toastText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: 'bold',
+    textAlign: 'center',
+  },
+});
