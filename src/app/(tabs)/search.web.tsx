@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Animated,
   Image,
+  Modal,
   PanResponder,
   Pressable,
   ScrollView,
@@ -12,6 +13,7 @@ import {
   View,
 } from 'react-native';
 
+import { usePoints } from '@/context/PointContext';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   addDoc,
@@ -56,6 +58,13 @@ type MapClusterPoint = {
   postCount: number;
 };
 
+type PostComment = {
+  id: string;
+  text: string;
+  createdAt: string;
+  authorId?: string;
+};
+
 type MapCluster = {
   id: string;
   latitude: number;
@@ -78,9 +87,11 @@ type Post = {
   imageUrl?: string;
   latitude?: number;
   longitude?: number;
+  comments?: PostComment[];
 };
 
 export default function SearchScreen() {
+  const { addPoints, spendPoints } = usePoints();
   const [MapComponent, setMapComponent] = useState<any>(null);
   const [selectedStore, setSelectedStore] = useState<Store | null>(null);
   const [selectedMapStore, setSelectedMapStore] = useState<Store | null>(null);
@@ -95,16 +106,16 @@ export default function SearchScreen() {
       onMoveShouldSetPanResponder: (_, gestureState) => Math.abs(gestureState.dy) > 3,
       onPanResponderGrant: () => {
         detailSheetDragStart.current = detailSheetCollapsed.current
-          ? Math.max(0, detailSheetHeight.current - 62)
+          ? Math.max(0, detailSheetHeight.current - 182)
           : 0;
       },
       onPanResponderMove: (_, gestureState) => {
-        const collapsedY = Math.max(0, detailSheetHeight.current - 62);
+        const collapsedY = Math.max(0, detailSheetHeight.current - 182);
         const nextY = Math.max(0, Math.min(collapsedY, detailSheetDragStart.current + gestureState.dy));
         detailSheetTranslateY.setValue(nextY);
       },
       onPanResponderRelease: (_, gestureState) => {
-        const collapsedY = Math.max(0, detailSheetHeight.current - 62);
+        const collapsedY = Math.max(0, detailSheetHeight.current - 182);
         const shouldCollapse = gestureState.dy > 55 ||
           (Math.abs(gestureState.dy) <= 55 && detailSheetDragStart.current > collapsedY / 2);
         detailSheetCollapsed.current = shouldCollapse;
@@ -122,6 +133,9 @@ export default function SearchScreen() {
   const [screen, setScreen] = useState<'map' | 'form'>('map');
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [commentTargetPostId, setCommentTargetPostId] = useState<string | null>(null);
+  const [commentText, setCommentText] = useState('');
+  const [isSendingComment, setIsSendingComment] = useState(false);
   const [isPickingLocation, setIsPickingLocation] = useState(false);
   const [unregisteredLocation, setUnregisteredLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -172,6 +186,10 @@ export default function SearchScreen() {
   // Firestoreから取得した店舗・商品データ
   const [stores, setStores] = useState<Store[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
+  const activeCommentPost = useMemo(
+    () => posts.find((post) => post.id === commentTargetPostId) ?? null,
+    [posts, commentTargetPostId]
+  );
   const [mapClusters, setMapClusters] = useState<MapCluster[]>([]);
   const [uid, setUid] = useState<string | null>(auth.currentUser?.uid ?? null);
   const [favoriteStoreIds, setFavoriteStoreIds] = useState<string[]>([]);
@@ -228,6 +246,68 @@ export default function SearchScreen() {
       console.error('お気に入り店舗の更新エラー:', error);
       window.alert('お気に入りを更新できませんでした。');
     }
+  };
+
+  const handleAddComment = async () => {
+    const trimmed = commentText.trim();
+    if (!trimmed || !activeCommentPost) return;
+
+    const currentUid = uid ?? auth.currentUser?.uid;
+    if (!currentUid) {
+      window.alert('コメントを投稿するにはログインしてください。');
+      return;
+    }
+
+    setIsSendingComment(true);
+    try {
+      const newComment: PostComment = {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+        authorId: currentUid,
+      };
+
+      await updateDoc(doc(db, 'posts', activeCommentPost.id), {
+        comments: arrayUnion(newComment),
+      });
+
+      setCommentText('');
+      addPoints(50);
+      window.alert('コメントを投稿しました！（+50 エコポイント獲得）');
+    } catch (error) {
+      console.error('コメントの送信に失敗しました:', error);
+      window.alert('コメントを送信できませんでした。通信状態をご確認ください。');
+    } finally {
+      setIsSendingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (comment: PostComment) => {
+    const currentUid = uid ?? auth.currentUser?.uid;
+    if (!activeCommentPost || !currentUid || comment.authorId !== currentUid) return;
+
+    const confirmed = window.confirm('このコメントを削除しますか？');
+    if (!confirmed) return;
+
+    try {
+      await updateDoc(doc(db, 'posts', activeCommentPost.id), {
+        comments: arrayRemove(comment),
+      });
+      spendPoints(50);
+    } catch (error) {
+      console.error('コメントの削除に失敗しました:', error);
+      window.alert('コメントを削除できませんでした。通信状態をご確認ください。');
+    }
+  };
+
+  const formatCommentTime = (isoString: string) => {
+    const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) return '';
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${month}/${day} ${hours}:${minutes}`;
   };
 
   // FirestoreのimageUrlがgs://形式でもHTTP形式でも表示できるようにする
@@ -1115,7 +1195,7 @@ export default function SearchScreen() {
               onLayout={(event) => {
                 detailSheetHeight.current = event.nativeEvent.layout.height;
                 if (detailSheetCollapsed.current) {
-                  detailSheetTranslateY.setValue(Math.max(0, detailSheetHeight.current - 62));
+                  detailSheetTranslateY.setValue(Math.max(0, detailSheetHeight.current - 182));
                 }
               }}
               style={{
@@ -1232,7 +1312,13 @@ export default function SearchScreen() {
                           <Text style={{ color: '#596659' }}>値引き価格：{post.discountPrice.toLocaleString()}円</Text>
                           <Text style={{ color: '#E05252', fontWeight: 'bold' }}>{post.discountRate}% OFF</Text>
                           {post.description ? <Text style={{ color: '#596659' }}>{post.description}</Text> : null}
-                          <View style={{ flexDirection: 'row', gap: 8, marginTop: 3 }}>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 3 }}>
+                            <Pressable
+                              onPress={() => { setCommentText(''); setCommentTargetPostId(post.id); }}
+                              style={{ backgroundColor: '#EEF5FF', paddingVertical: 8, paddingHorizontal: 11, borderRadius: 7 }}
+                            >
+                              <Text style={{ color: '#2878E5', fontWeight: 'bold' }}>💬 コメント ({post.comments?.length ?? 0})</Text>
+                            </Pressable>
                             <Pressable onPress={() => { setSelectedMapStore(null); openEditPostForm(post); }} style={{ backgroundColor: '#EAF4E9', paddingVertical: 8, paddingHorizontal: 14, borderRadius: 7 }}>
                               <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
                             </Pressable>
@@ -1256,6 +1342,12 @@ export default function SearchScreen() {
                     <Text style={{ color: '#596659' }}>値引き価格：{selectedMapPost.discountPrice.toLocaleString()}円</Text>
                     <Text style={{ color: '#E05252', fontWeight: 'bold' }}>{selectedMapPost.discountRate}% OFF</Text>
                     {selectedMapPost.description ? <Text style={{ color: '#596659' }}>{selectedMapPost.description}</Text> : null}
+                    <Pressable
+                      onPress={() => { setCommentText(''); setCommentTargetPostId(selectedMapPost.id); }}
+                      style={{ alignSelf: 'flex-start', backgroundColor: '#EEF5FF', paddingVertical: 8, paddingHorizontal: 11, borderRadius: 7, marginTop: 3 }}
+                    >
+                      <Text style={{ color: '#2878E5', fontWeight: 'bold' }}>💬 コメント ({selectedMapPost.comments?.length ?? 0})</Text>
+                    </Pressable>
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
                       <Pressable onPress={() => { const post = selectedMapPost; setSelectedMapPost(null); openEditPostForm(post); }} style={{ backgroundColor: '#EAF4E9', paddingVertical: 9, paddingHorizontal: 16, borderRadius: 7 }}>
                         <Text style={{ color: '#287A3B', fontWeight: 'bold' }}>編集</Text>
@@ -1487,6 +1579,78 @@ export default function SearchScreen() {
           ) : null}
         </ScrollView>
       </View>
+
+      <Modal
+        visible={activeCommentPost !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCommentTargetPostId(null)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.45)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
+          <View style={{ width: '100%', maxWidth: 420, maxHeight: '80%', backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, gap: 12 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 12, color: '#287A3B', fontWeight: 'bold' }}>店舗に行った人の声・在庫状況</Text>
+                <Text style={{ fontSize: 17, fontWeight: 'bold', color: '#243024' }} numberOfLines={1}>
+                  {activeCommentPost?.productName}
+                </Text>
+              </View>
+              <Pressable onPress={() => setCommentTargetPostId(null)} hitSlop={10} style={{ padding: 6 }}>
+                <Text style={{ fontSize: 24, color: '#526052' }}>×</Text>
+              </Pressable>
+            </View>
+
+            <ScrollView style={{ maxHeight: 240, backgroundColor: '#F7F9F5', borderRadius: 10, padding: 10 }} contentContainerStyle={{ gap: 8 }}>
+              {activeCommentPost?.comments && activeCommentPost.comments.length > 0 ? (
+                activeCommentPost.comments.map((comment) => {
+                  const isMyComment = Boolean(comment.authorId) && comment.authorId === (uid ?? auth.currentUser?.uid);
+                  return (
+                    <View key={comment.id} style={{ backgroundColor: '#FFFFFF', borderRadius: 8, padding: 10, borderWidth: 1, borderColor: '#E3E8E1', gap: 4 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#526052' }}>{isMyComment ? '匿名ユーザー（自分）' : '匿名ユーザー'}</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <Text style={{ fontSize: 11, color: '#899389' }}>{formatCommentTime(comment.createdAt)}</Text>
+                          {isMyComment ? (
+                            <Pressable onPress={() => handleDeleteComment(comment)} hitSlop={6} style={{ backgroundColor: '#FCE9E7', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 5 }}>
+                              <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#B34B42' }}>削除</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      </View>
+                      <Text style={{ fontSize: 14, color: '#243024', lineHeight: 20 }}>{comment.text}</Text>
+                    </View>
+                  );
+                })
+              ) : (
+                <Text style={{ color: '#687468', fontSize: 13, textAlign: 'center', paddingVertical: 20 }}>
+                  まだコメントはありません。{'\n'}お店に行った状況をシェアしてみましょう！
+                </Text>
+              )}
+            </ScrollView>
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {['まだ残ってました！', '売り切れでした💦', 'さらに値下げされてました！'].map((preset) => (
+                <Pressable key={preset} onPress={() => setCommentText(preset)} style={{ backgroundColor: '#EAF4E9', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 }}>
+                  <Text style={{ fontSize: 12, color: '#287A3B', fontWeight: '600' }}>{preset}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <TextInput
+                value={commentText}
+                onChangeText={setCommentText}
+                placeholder="在庫状況や感想を入力..."
+                maxLength={120}
+                style={{ flex: 1, borderWidth: 1, borderColor: '#D7DDD5', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, color: '#243024' }}
+              />
+              <Pressable onPress={handleAddComment} disabled={!commentText.trim() || isSendingComment} style={{ backgroundColor: '#2878E5', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 9, opacity: !commentText.trim() || isSendingComment ? 0.5 : 1 }}>
+                <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 14 }}>{isSendingComment ? '送信中' : '送信'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
