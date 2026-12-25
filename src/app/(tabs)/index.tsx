@@ -462,7 +462,7 @@ export default function HomeScreen() {
                         </Text>
                       ) : null}
                     </View>
-                    <Text style={styles.starIcon}>{isFav ? '★' : '☆'}</Text>
+                    <Text style={styles.favIcon}>{isFav ? '♥' : '♡'}</Text>
                   </Pressable>
                 );
               })}
@@ -689,7 +689,7 @@ const styles = StyleSheet.create({
     color: '#687468',
     marginTop: 2,
   },
-  starIcon: {
+  favIcon: {
     fontSize: 20,
     color: '#E59A1C',
   },
