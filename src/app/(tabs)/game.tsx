@@ -1,4 +1,3 @@
-// GameScreen.tsx（または app/(tabs)/game.tsx）
 // GameScreen.tsx（または src/app/(tabs)/game.tsx）
 import { BuddyCharacter } from '@/components/BuddyCharacter';
 import {
@@ -8,7 +7,7 @@ import {
   useAvatar,
 } from '@/context/AvatarContext';
 import { usePoints } from '@/context/PointContext';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   Modal,
@@ -33,11 +32,24 @@ export default function GameScreen() {
   const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
 
   const { points, spendPoints } = usePoints();
-  const { selection, ownedIds, unlockAndSelectItem, selectItem } = useAvatar();
+  const { selection, ownedIds, isOwned, unlockAndSelectItem, selectItem } = useAvatar();
 
   const [activeTab, setActiveTab] = useState<AvatarCategory>('buddy');
   const [confirmItem, setConfirmItem] = useState<AvatarItem | null>(null);
   const [eatTrigger, setEatTrigger] = useState(0);
+  const [isPurchasing, setIsPurchasing] = useState(false);
+
+  // Firestore の onSnapshot が一瞬古い配列を返しても「購入済み」表示を落とさないためのローカル保持
+  const [localOwnedIds, setLocalOwnedIds] = useState<string[]>(ownedIds);
+
+  useEffect(() => {
+    setLocalOwnedIds((prev) => Array.from(new Set([...prev, ...ownedIds])));
+  }, [ownedIds]);
+
+  const ownedSet = useMemo(
+    () => new Set([...ownedIds, ...localOwnedIds]),
+    [ownedIds, localOwnedIds]
+  );
 
   const currentBuddy =
     AVATAR_ITEMS.find((i) => i.id === selection.buddyId) ?? AVATAR_ITEMS[0];
@@ -60,7 +72,7 @@ export default function GameScreen() {
   };
 
   const handlePressItem = (item: AvatarItem) => {
-    if (ownedIds.includes(item.id)) {
+    if (ownedSet.has(item.id) || isOwned(item.id)) {
       selectItem(item);
       return;
     }
@@ -68,9 +80,9 @@ export default function GameScreen() {
   };
 
   const handleConfirmPurchase = () => {
-    if (!confirmItem) return;
+    if (!confirmItem || isPurchasing) return;
 
-    if (ownedIds.includes(confirmItem.id)) {
+    if (ownedSet.has(confirmItem.id) || isOwned(confirmItem.id)) {
       selectItem(confirmItem);
       setConfirmItem(null);
       return;
@@ -80,11 +92,17 @@ export default function GameScreen() {
       return;
     }
 
-    const success = spendPoints(confirmItem.cost);
-    if (success) {
-      unlockAndSelectItem(confirmItem);
+    setIsPurchasing(true);
+    try {
+      const success = spendPoints(confirmItem.cost);
+      if (success) {
+        setLocalOwnedIds((prev) => Array.from(new Set([...prev, confirmItem.id])));
+        unlockAndSelectItem(confirmItem);
+      }
+    } finally {
+      setConfirmItem(null);
+      setIsPurchasing(false);
     }
-    setConfirmItem(null);
   };
 
   const filteredItems = AVATAR_ITEMS.filter((item) => item.category === activeTab);
@@ -201,12 +219,17 @@ export default function GameScreen() {
         {/* ④ アイテム一覧グリッド */}
         <View style={styles.grid}>
           {filteredItems.map((item) => {
-            const owned = ownedIds.includes(item.id);
+            const owned = ownedSet.has(item.id);
             const selected = isSelected(item);
+            const badgeLabel = selected
+              ? 'おめかし中'
+              : owned
+                ? '購入済み'
+                : `${item.cost} pt`;
 
             return (
               <TouchableOpacity
-                key={item.id}
+                key={`${activeTab}-${item.id}-${owned ? '1' : '0'}-${selected ? '1' : '0'}`}
                 style={[
                   styles.itemCard,
                   selected && styles.itemCardSelected,
@@ -246,21 +269,18 @@ export default function GameScreen() {
                     selected
                       ? styles.statusSelected
                       : owned
-                      ? styles.statusOwned
-                      : styles.statusLocked,
+                        ? styles.statusOwned
+                        : styles.statusLocked,
                   ]}
                 >
                   <Text
                     style={[
                       styles.statusText,
                       selected && styles.statusTextSelected,
+                      owned && !selected && styles.statusTextOwned,
                     ]}
                   >
-                    {selected
-                      ? 'おめかし中'
-                      : owned
-                      ? '購入済み'
-                      : `${item.cost} pt`}
+                    {badgeLabel}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -331,6 +351,7 @@ export default function GameScreen() {
                     <TouchableOpacity
                       style={styles.modalConfirmButton}
                       onPress={handleConfirmPurchase}
+                      disabled={isPurchasing}
                     >
                       <Text style={styles.modalConfirmText}>
                         {actionWord}する
@@ -570,6 +591,9 @@ const styles = StyleSheet.create({
   },
   statusTextSelected: {
     color: '#FFFFFF',
+  },
+  statusTextOwned: {
+    color: '#3A3228',
   },
   modalOverlay: {
     flex: 1,
