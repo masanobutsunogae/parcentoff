@@ -239,7 +239,7 @@ export const AvatarProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               rescuedCount: loadedRescued,
               savedYen: loadedSavedYen,
             };
-
+            
             setOwnedIds(loadedOwned);
             setSelection(loadedSelection);
             setRescuedCount(loadedRescued);
