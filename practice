@@ -1,6 +1,3 @@
-aaaaaa
-ssasdasd
-
 10/30 15:54
 地図を入れました
 npm install leaflet react-leaflet
@@ -30,6 +27,10 @@ npm install @expo/vector-icons
 Imagepickerの利用をするため 
 npx expo install expo-image-picker
 を実行してください。
+
+アプリ使用を可能にするために、以下のインストールを行ってください
+npx expo install react-native-maps expo-location expo-image-picker
+npx expo install react-native-webview expo-location expo-image-picker
 
 実際に動かすときはターミナルで
 npx expo start

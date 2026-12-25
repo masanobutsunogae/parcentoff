@@ -1,4 +1,3 @@
-
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useColorScheme } from 'react-native';
 
@@ -23,21 +22,21 @@ export default function AppTabs() {
         />
       </NativeTabs.Trigger>
 
-      {/* 検索 */}
+      {/* 探す */}
       <NativeTabs.Trigger name="search">
-        <NativeTabs.Trigger.Label>検索</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>探す</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           sf="map.fill"
           md="map"
         />
       </NativeTabs.Trigger>
 
-      {/* お気に入り */}
-      <NativeTabs.Trigger name="favorites">
-        <NativeTabs.Trigger.Label>お気に入り</NativeTabs.Trigger.Label>
+      {/* ゲーム */}
+      <NativeTabs.Trigger name="game">
+        <NativeTabs.Trigger.Label>ゲーム</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
-          sf="heart.fill"
-          md="favorite"
+          sf="gamecontroller.fill"
+          md="sports_esports"
         />
       </NativeTabs.Trigger>
 

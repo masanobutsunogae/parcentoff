@@ -440,25 +440,29 @@ export default function HomeScreen() {
     setMaxPrice(null);
   };
 
-  const handlePressDealCard = (item: (typeof enrichedPosts)[number]) => {
+const handlePressDealCard = (item: (typeof enrichedPosts)[number]) => {
     const store = item.store;
     const targetStoreId = store?.id ?? item.post.storeId ?? '';
     const lat = typeof store?.latitude === 'number' ? store.latitude : item.lat;
     const lng = typeof store?.longitude === 'number' ? store.longitude : item.lng;
 
+    const params: Record<string, string> = {};
+    if (targetStoreId) params.storeId = targetStoreId;
+    if (lat !== null && lng !== null) {
+      params.lat = String(lat);
+      params.lng = String(lng);
+    }
+    if (store?.name) params.storeName = store.name;
+    if (store?.address) params.storeAddress = store.address;
+    const imageUrl = normalizeImageUri(store?.imageUrl) ?? normalizeImageUri(store?.image);
+    if (imageUrl) params.storeImageUrl = imageUrl;
+
     router.push({
-      pathname: '/search',
-      params: {
-        ...(targetStoreId ? { storeId: targetStoreId } : {}),
-        ...(lat !== null && lat !== undefined ? { lat: String(lat) } : {}),
-        ...(lng !== null && lng !== undefined ? { lng: String(lng) } : {}),
-        ...(store?.name ? { storeName: store.name } : {}),
-        ...(store?.address ? { storeAddress: store.address } : {}),
-        ...(store?.imageUrl ? { storeImageUrl: store.imageUrl } : {}),
-      },
-    } as any);
+      pathname: '/(tabs)/search',
+      params,
+    });
   };
-  
+
   const renderDealCard = (item: (typeof enrichedPosts)[number]) => {
     const { post, storeName, imageUri, distanceKm } = item;
     return (
@@ -492,7 +496,6 @@ export default function HomeScreen() {
       </TouchableOpacity>
     );
   };
-
   return (
     <View style={styles.container}>
       <ScrollView
