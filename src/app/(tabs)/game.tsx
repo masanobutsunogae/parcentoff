@@ -1,4 +1,4 @@
-// GameScreen.tsx（または src/app/(tabs)/game.tsx）
+// GameScreen.tsx（src/app/(tabs)/game.tsx）
 import { BuddyCharacter } from '@/components/BuddyCharacter';
 import {
   AVATAR_ITEMS,
@@ -7,8 +7,9 @@ import {
   useAvatar,
 } from '@/context/AvatarContext';
 import { usePoints } from '@/context/PointContext';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Image,
   Modal,
   Platform,
@@ -27,17 +28,140 @@ const CATEGORY_TABS: { key: AvatarCategory; label: string }[] = [
   { key: 'bg', label: 'はいけい' },
 ];
 
+type SnackOffset = {
+  /** おやつの待機位置（stageBuddyWrap 左下基準） */
+  left: number;
+  bottom: number;
+  /** もぐもぐ演出で移動する量（右上方向なら X はプラス、Y はマイナス） */
+  eatToX: number;
+  eatToY: number;
+};
+
+type HeadAccessoryOffset = {
+  /** かぶりもの：頭の上（top を大きくすると下、left を大きくすると右） */
+  top: number;
+  left: number;
+  rotate?: string;
+};
+
+type SideAccessoryOffset = {
+  /** かご等：キャラの横・足元寄り */
+  bottom: number;
+  right: number;
+  rotate?: string;
+};
+
+type BuddyOffset = {
+  snack: SnackOffset;
+  headAccessory: {
+    ribbon: HeadAccessoryOffset;
+    hat: HeadAccessoryOffset;
+    other: HeadAccessoryOffset;
+  };
+  sideAccessory: SideAccessoryOffset;
+};
+
+const DEFAULT_BUDDY_OFFSET: BuddyOffset = {
+  snack: { left: 6, bottom: 14, eatToX: 52, eatToY: -50 },
+  headAccessory: {
+    ribbon: { top: 20, left: 62, rotate: '0deg' },
+    hat: { top: 14, left: 62, rotate: '0deg' },
+    other: { top: 16, left: 62, rotate: '0deg' },
+  },
+  sideAccessory: { bottom: 6, right: -4, rotate: '0deg' },
+};
+
+// 168x168 の stageBuddyWrap 基準（リボン・帽子を全体的に下へ調整済み）
+const BUDDY_OFFSETS: Record<string, BuddyOffset> = {
+  ponta: {
+    snack: { left: 6, bottom: 14, eatToX: 73, eatToY: -64 },
+    headAccessory: {
+      ribbon: { top: 15, left: 52, rotate: '-10deg' },
+      hat: { top: 6, left: 52, rotate: '-10deg' },
+      other: { top:-4, left: 68, rotate: '-5deg' },
+    },
+    sideAccessory: { bottom: 6, right: -2, rotate: '0deg' },
+  },
+  // たま：頭がやや左寄りなので left を少し小さく
+  tama: {
+    snack: { left: 6, bottom: 14, eatToX: 58, eatToY: -64 },
+    headAccessory: {
+      ribbon: { top: 20, left: 30, rotate: '-4deg' },
+      hat: { top: 5, left: 58, rotate: '-4deg' },
+      other: { top: -4, left: 58, rotate: '0deg' },
+    },
+    sideAccessory: { bottom: 6, right: -6, rotate: '0deg' },
+  },
+  // もこ：長い耳があるので、リボン・帽子とも耳の付け根付近まで下げる
+  moko: {
+    snack: { left: 6, bottom: 14, eatToX: 50, eatToY: -49 },
+    headAccessory: {
+      ribbon: { top: 34, left: 82, rotate: '20deg' },
+      hat: { top: 19, left: 62, rotate: '0deg' },
+      other: { top: 10, left: 62, rotate: '0deg' },
+    },
+    sideAccessory: { bottom: 6, right: -2, rotate: '0deg' },
+  },
+  // くまきち：右手を上げているので、頭はやや左
+  kumakichi: {
+    snack: { left: 6, bottom: 14, eatToX: 60, eatToY: -65 },
+    headAccessory: {
+      ribbon: { top: 8, left: 22, rotate: '-40deg' },
+      hat: { top: -8, left: 52, rotate: '-10deg' },
+      other: { top: -14, left: 52, rotate: '-10deg' },
+    },
+    sideAccessory: { bottom: 6, right: -6, rotate: '0deg' },
+  },
+  // ペンタ：丸い頭にしっかり乗るように下げる
+  penta: {
+    snack: { left: 6, bottom: 14, eatToX: 54, eatToY: -75 },
+    headAccessory: {
+      ribbon: { top: 8, left: 80, rotate: '0deg' },
+      hat: { top: -10, left: 60, rotate: '0deg' },
+      other: { top: -10, left: 62, rotate: '0deg' },
+    },
+    sideAccessory: { bottom: 6, right: 0, rotate: '0deg' },
+  },
+};
+
+/** id が 'buddy_penta' のように違っていても、名前でも確実に拾う */
+function resolveBuddyOffset(buddy: AvatarItem): BuddyOffset {
+  // 1) id 完全一致
+  if (BUDDY_OFFSETS[buddy.id]) {
+    return BUDDY_OFFSETS[buddy.id];
+  }
+
+  // 2) id 部分一致 または 名前一致
+  const key = `${buddy.id} ${buddy.name}`.toLowerCase();
+  if (key.includes('penta') || key.includes('ペンタ')) return BUDDY_OFFSETS.penta;
+  if (key.includes('tama') || key.includes('たま')) return BUDDY_OFFSETS.tama;
+  if (key.includes('moko') || key.includes('もこ')) return BUDDY_OFFSETS.moko;
+  if (key.includes('kuma') || key.includes('くま')) return BUDDY_OFFSETS.kumakichi;
+  if (key.includes('ponta') || key.includes('ぽんた')) return BUDDY_OFFSETS.ponta;
+
+  return DEFAULT_BUDDY_OFFSET;
+}
+
 export default function GameScreen() {
   const insets = useSafeAreaInsets();
   const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
 
   const { points, spendPoints } = usePoints();
-  const { selection, ownedIds, isOwned, unlockAndSelectItem, selectItem } = useAvatar();
+  const { selection, ownedIds, unlockAndSelectItem, selectItem } = useAvatar();
 
   const [activeTab, setActiveTab] = useState<AvatarCategory>('buddy');
   const [confirmItem, setConfirmItem] = useState<AvatarItem | null>(null);
   const [eatTrigger, setEatTrigger] = useState(0);
   const [isPurchasing, setIsPurchasing] = useState(false);
+  const [isEating, setIsEating] = useState(false);
+  const [eatText, setEatText] = useState('もぐもぐ…♡');
+
+  const buddyBounce = useRef(new Animated.Value(0)).current;
+  const buddySquashX = useRef(new Animated.Value(1)).current;
+  const buddySquashY = useRef(new Animated.Value(1)).current;
+  const buddyTilt = useRef(new Animated.Value(0)).current;
+  const snackEatAnim = useRef(new Animated.Value(0)).current;
+  const snackBiteScale = useRef(new Animated.Value(1)).current;
 
   // Firestore の onSnapshot が一瞬古い配列を返しても「購入済み」表示を落とさないためのローカル保持
   const [localOwnedIds, setLocalOwnedIds] = useState<string[]>(ownedIds);
@@ -45,6 +169,195 @@ export default function GameScreen() {
   useEffect(() => {
     setLocalOwnedIds((prev) => Array.from(new Set([...prev, ...ownedIds])));
   }, [ownedIds]);
+
+  useEffect(() => {
+    if (eatTrigger === 0) return;
+
+    setIsEating(true);
+    setEatText('もぐもぐ…♡');
+    buddyBounce.setValue(0);
+    buddySquashX.setValue(1);
+    buddySquashY.setValue(1);
+    buddyTilt.setValue(0);
+    snackEatAnim.setValue(0);
+    snackBiteScale.setValue(1);
+
+    Animated.sequence([
+      // ① おやつが口元へ飛んでくる（キャラはちょっと嬉しそうに跳ねる）
+      Animated.parallel([
+        Animated.timing(snackEatAnim, {
+          toValue: 1,
+          duration: 280,
+          useNativeDriver: true,
+        }),
+        Animated.sequence([
+          Animated.timing(buddyBounce, {
+            toValue: -8,
+            duration: 140,
+            useNativeDriver: true,
+          }),
+          Animated.timing(buddyBounce, {
+            toValue: 0,
+            duration: 140,
+            useNativeDriver: true,
+          }),
+        ]),
+      ]),
+      // ② 口元で3回もぐもぐ（噛むたびにキャラがぷにゅっと揺れ、おやつが小さくなる）
+      Animated.parallel([
+        Animated.sequence([
+          // 1噛み目
+          Animated.parallel([
+            Animated.timing(buddySquashY, {
+              toValue: 0.92,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddySquashX, {
+              toValue: 1.07,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddyTilt, {
+              toValue: -1,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+          ]),
+          Animated.parallel([
+            Animated.timing(buddySquashY, {
+              toValue: 1.03,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddySquashX, {
+              toValue: 0.98,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddyTilt, {
+              toValue: 1,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+          ]),
+          // 2噛み目
+          Animated.parallel([
+            Animated.timing(buddySquashY, {
+              toValue: 0.92,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddySquashX, {
+              toValue: 1.07,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddyTilt, {
+              toValue: -1,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+          ]),
+          Animated.parallel([
+            Animated.timing(buddySquashY, {
+              toValue: 1.03,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddySquashX, {
+              toValue: 0.98,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddyTilt, {
+              toValue: 1,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+          ]),
+          // 3噛み目
+          Animated.parallel([
+            Animated.timing(buddySquashY, {
+              toValue: 0.94,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddySquashX, {
+              toValue: 1.05,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddyTilt, {
+              toValue: 0,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+          ]),
+          Animated.parallel([
+            Animated.timing(buddySquashY, {
+              toValue: 1,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+            Animated.timing(buddySquashX, {
+              toValue: 1,
+              duration: 110,
+              useNativeDriver: true,
+            }),
+          ]),
+        ]),
+        // おやつがかじられて段階的に小さくなる
+        Animated.sequence([
+          Animated.timing(snackBiteScale, {
+            toValue: 0.72,
+            duration: 180,
+            useNativeDriver: true,
+          }),
+          Animated.delay(40),
+          Animated.timing(snackBiteScale, {
+            toValue: 0.42,
+            duration: 180,
+            useNativeDriver: true,
+          }),
+          Animated.delay(40),
+          Animated.timing(snackBiteScale, {
+            toValue: 0.0,
+            duration: 220,
+            useNativeDriver: true,
+          }),
+        ]),
+      ]),
+    ]).start(() => {
+      // ③ 完食！「おいしい！」でピョンと跳ねる
+      setEatText('おいしい！✨');
+      Animated.sequence([
+        Animated.timing(buddyBounce, {
+          toValue: -12,
+          duration: 140,
+          useNativeDriver: true,
+        }),
+        Animated.timing(buddyBounce, {
+          toValue: 0,
+          duration: 160,
+          useNativeDriver: true,
+        }),
+        Animated.delay(350),
+      ]).start(() => {
+        snackEatAnim.setValue(0);
+        snackBiteScale.setValue(1);
+        setIsEating(false);
+      });
+    });
+  }, [
+    eatTrigger,
+    buddyBounce,
+    buddySquashX,
+    buddySquashY,
+    buddyTilt,
+    snackEatAnim,
+    snackBiteScale,
+  ]);
 
   const ownedSet = useMemo(
     () => new Set([...ownedIds, ...localOwnedIds]),
@@ -54,9 +367,63 @@ export default function GameScreen() {
   const currentBuddy =
     AVATAR_ITEMS.find((i) => i.id === selection.buddyId) ?? AVATAR_ITEMS[0];
   const currentBg = AVATAR_ITEMS.find((i) => i.id === selection.bgId);
+  const currentAccessory = selection.accessoryId
+    ? AVATAR_ITEMS.find((i) => i.id === selection.accessoryId)
+    : undefined;
   const currentSnack = selection.snackId
     ? AVATAR_ITEMS.find((i) => i.id === selection.snackId)
     : undefined;
+
+  const buddyOffset = resolveBuddyOffset(currentBuddy);
+  const snackOffset = buddyOffset.snack;
+
+  const accessoryKey = currentAccessory
+    ? `${currentAccessory.id} ${currentAccessory.name}`
+    : '';
+
+  // 「かご」「カゴ」「バスケット」「バッグ」など横・足元に置く雑貨
+  const isSideAccessory = currentAccessory
+    ? /かご|カゴ|バスケット|バッグ|basket|bag/i.test(accessoryKey)
+    : false;
+
+  // かぶりものの中で「リボン」か「帽子」か「その他」を判定
+  const headAccessoryType: 'ribbon' | 'hat' | 'other' =
+    /リボン|りぼん|ribbon|bow/i.test(accessoryKey)
+      ? 'ribbon'
+      : /帽子|ぼうし|キャップ|ハット|ベレー|hat|cap|beret/i.test(accessoryKey)
+        ? 'hat'
+        : 'other';
+
+  const headOffset = buddyOffset.headAccessory[headAccessoryType];
+
+  // どのキャラ・雑貨・座標が使われているか確認用（調整が終わったら削除OK）
+  console.log('[AvatarOffset]', {
+    buddyId: currentBuddy.id,
+    buddyName: currentBuddy.name,
+    accId: currentAccessory?.id,
+    accName: currentAccessory?.name,
+    isSideAccessory,
+    headAccessoryType,
+    snackOffset,
+  });
+
+  const accessoryStyle = isSideAccessory
+    ? {
+        top: undefined,
+        left: undefined,
+        bottom: buddyOffset.sideAccessory.bottom,
+        right: buddyOffset.sideAccessory.right,
+        transform: [{ rotate: buddyOffset.sideAccessory.rotate ?? '0deg' }],
+        zIndex: 3,
+      }
+    : {
+        bottom: undefined,
+        right: undefined,
+        top: headOffset.top,
+        left: headOffset.left,
+        transform: [{ rotate: headOffset.rotate ?? '0deg' }],
+        zIndex: 3,
+      };
 
   const isSelected = (item: AvatarItem) => {
     switch (item.category) {
@@ -72,7 +439,7 @@ export default function GameScreen() {
   };
 
   const handlePressItem = (item: AvatarItem) => {
-    if (ownedSet.has(item.id) || isOwned(item.id)) {
+    if (ownedSet.has(item.id)) {
       selectItem(item);
       return;
     }
@@ -82,7 +449,7 @@ export default function GameScreen() {
   const handleConfirmPurchase = () => {
     if (!confirmItem || isPurchasing) return;
 
-    if (ownedSet.has(confirmItem.id) || isOwned(confirmItem.id)) {
+    if (ownedSet.has(confirmItem.id)) {
       selectItem(confirmItem);
       setConfirmItem(null);
       return;
@@ -121,7 +488,7 @@ export default function GameScreen() {
         <TouchableOpacity
           activeOpacity={0.95}
           onPress={() => {
-            if (selection.snackId) {
+            if (selection.snackId && !isEating) {
               setEatTrigger((prev) => prev + 1);
             }
           }}
@@ -163,14 +530,115 @@ export default function GameScreen() {
           {/* 床（地面）エリア */}
           {!currentBg?.image && <View style={styles.stageFloor} />}
 
-          {/* 全身キャラクター */}
+          {/* 全身キャラクター＋雑貨・おやつ */}
           <View style={styles.stageCharacterRow}>
             {currentBuddy.image ? (
-              <Image
-                source={currentBuddy.image}
-                style={styles.stageBuddyImage}
-                resizeMode="contain"
-              />
+              <View style={styles.stageBuddyWrap}>
+                {isEating && (
+                  <View style={styles.eatBubble}>
+                    <Text style={styles.eatBubbleText}>{eatText}</Text>
+                  </View>
+                )}
+
+                {/* キャラ＋かぶりもの雑貨（跳ねたり傾いたりする動きを追従） */}
+                <Animated.View
+                  style={{
+                    width: 168,
+                    height: 168,
+                    zIndex: 1,
+                    transform: [
+                      { translateY: buddyBounce },
+                      { scaleX: buddySquashX },
+                      { scaleY: buddySquashY },
+                      {
+                        rotate: buddyTilt.interpolate({
+                          inputRange: [-1, 1],
+                          outputRange: ['-4deg', '4deg'],
+                        }),
+                      },
+                    ],
+                  }}
+                >
+                  <Image
+                    source={currentBuddy.image}
+                    style={styles.stageBuddyImage}
+                    resizeMode="contain"
+                  />
+
+                  {/* かぶりものはキャラに追従 */}
+                  {currentAccessory && !isSideAccessory &&
+                    (currentAccessory.image ? (
+                      <Image
+                        source={currentAccessory.image}
+                        style={[styles.stageAccessoryImage, accessoryStyle]}
+                        resizeMode="contain"
+                      />
+                    ) : (
+                      <Text style={[styles.stageAccessoryEmoji, accessoryStyle]}>
+                        {currentAccessory.emoji || '🎀'}
+                      </Text>
+                    ))}
+                </Animated.View>
+
+                {/* かご・バッグ系は床付近（キャラの横）に固定表示 */}
+                {currentAccessory && isSideAccessory &&
+                  (currentAccessory.image ? (
+                    <Image
+                      source={currentAccessory.image}
+                      style={[styles.stageAccessoryImage, accessoryStyle]}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <Text style={[styles.stageAccessoryEmoji, accessoryStyle]}>
+                      {currentAccessory.emoji || '🧺'}
+                    </Text>
+                  ))}
+
+                {/* おやつレイヤー */}
+                {currentSnack && (
+                  <Animated.View
+                    style={[
+                      styles.stageSnackWrap,
+                      {
+                        left: snackOffset.left,
+                        bottom: snackOffset.bottom,
+                        zIndex: 4,
+                        opacity: snackBiteScale.interpolate({
+                          inputRange: [0, 0.15, 1],
+                          outputRange: [0, 1, 1],
+                        }),
+                        transform: [
+                          {
+                            translateX: snackEatAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [0, snackOffset.eatToX],
+                            }),
+                          },
+                          {
+                            translateY: snackEatAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [0, snackOffset.eatToY],
+                            }),
+                          },
+                          { scale: snackBiteScale },
+                        ],
+                      },
+                    ]}
+                  >
+                    {currentSnack.image ? (
+                      <Image
+                        source={currentSnack.image}
+                        style={styles.stageSnackImage}
+                        resizeMode="contain"
+                      />
+                    ) : (
+                      <Text style={styles.stageSnackEmoji}>
+                        {currentSnack.emoji || '🍪'}
+                      </Text>
+                    )}
+                  </Animated.View>
+                )}
+              </View>
             ) : (
               <BuddyCharacter
                 buddyId={selection.buddyId}
@@ -389,9 +857,14 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   stageBgImage: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     width: '100%',
     height: '100%',
+    zIndex: 0,
   },
   nameTag: {
     position: 'absolute',
@@ -453,9 +926,53 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     zIndex: 1,
   },
+  stageBuddyWrap: {
+    width: 168,
+    height: 168,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  eatBubble: {
+    position: 'absolute',
+    top: -18,
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#EADBC8',
+    zIndex: 10,
+  },
+  eatBubbleText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#7A5C38',
+  },
   stageBuddyImage: {
     width: 168,
     height: 168,
+  },
+  stageAccessoryImage: {
+    position: 'absolute',
+    width: 44,
+    height: 44,
+  },
+  stageAccessoryEmoji: {
+    position: 'absolute',
+    fontSize: 30,
+  },
+  stageSnackWrap: {
+    position: 'absolute',
+    bottom: 14,
+    left: 6,
+  },
+  stageSnackImage: {
+    width: 44,
+    height: 44,
+  },
+  stageSnackEmoji: {
+    fontSize: 28,
   },
   statsCard: {
     marginTop: 12,
