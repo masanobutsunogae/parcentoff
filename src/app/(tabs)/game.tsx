@@ -1,4 +1,5 @@
 // GameScreen.tsx（または app/(tabs)/game.tsx）
+// GameScreen.tsx（または src/app/(tabs)/game.tsx）
 import { BuddyCharacter } from '@/components/BuddyCharacter';
 import {
   AVATAR_ITEMS,
@@ -9,6 +10,7 @@ import {
 import { usePoints } from '@/context/PointContext';
 import { useState } from 'react';
 import {
+  Image,
   Modal,
   Platform,
   ScrollView,
@@ -31,14 +33,7 @@ export default function GameScreen() {
   const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
 
   const { points, spendPoints } = usePoints();
-  const {
-    selection,
-    rescuedCount,
-    savedYen,
-    isOwned,
-    unlockItem,
-    selectItem,
-  } = useAvatar();
+  const { selection, ownedIds, unlockAndSelectItem, selectItem } = useAvatar();
 
   const [activeTab, setActiveTab] = useState<AvatarCategory>('buddy');
   const [confirmItem, setConfirmItem] = useState<AvatarItem | null>(null);
@@ -65,32 +60,29 @@ export default function GameScreen() {
   };
 
   const handlePressItem = (item: AvatarItem) => {
-    if (isOwned(item.id)) {
+    if (ownedIds.includes(item.id)) {
       selectItem(item);
       return;
     }
     setConfirmItem(item);
   };
 
-const handleConfirmPurchase = () => {
+  const handleConfirmPurchase = () => {
     if (!confirmItem) return;
 
-    // すでに所持済みならポイントを使わず装備だけする
-    if (isOwned(confirmItem.id)) {
+    if (ownedIds.includes(confirmItem.id)) {
       selectItem(confirmItem);
       setConfirmItem(null);
       return;
     }
 
-    // 残高不足チェック（足りなければ購入処理を中断）
     if (points < confirmItem.cost) {
       return;
     }
 
     const success = spendPoints(confirmItem.cost);
     if (success) {
-      unlockItem(confirmItem.id);
-      selectItem(confirmItem);
+      unlockAndSelectItem(confirmItem);
     }
     setConfirmItem(null);
   };
@@ -120,6 +112,15 @@ const handleConfirmPurchase = () => {
             { backgroundColor: currentBg?.colorHex ?? '#FFF8E7' },
           ]}
         >
+          {/* 背景に画像が設定されていれば表示 */}
+          {currentBg?.image && (
+            <Image
+              source={currentBg.image}
+              style={styles.stageBgImage}
+              resizeMode="cover"
+            />
+          )}
+
           {/* 左上：おともだち名タグ */}
           <View style={styles.nameTag}>
             <Text style={styles.nameTagText}>{currentBuddy.name}</Text>
@@ -128,33 +129,50 @@ const handleConfirmPurchase = () => {
           {/* 右上：おやつ装備中のタップヒント */}
           {currentSnack && (
             <View style={styles.snackTag}>
-              <Text style={styles.snackTagText}>
-                {currentSnack.emoji} タップでもぐもぐ
-              </Text>
+              {currentSnack.image ? (
+                <Image
+                  source={currentSnack.image}
+                  style={styles.snackTagIcon}
+                  resizeMode="contain"
+                />
+              ) : (
+                <Text style={styles.snackTagEmoji}>{currentSnack.emoji}</Text>
+              )}
+              <Text style={styles.snackTagText}>タップでもぐもぐ</Text>
             </View>
           )}
 
           {/* 床（地面）エリア */}
-          <View style={styles.stageFloor} />
+          {!currentBg?.image && <View style={styles.stageFloor} />}
 
-          {/* 全身キャラクター（右手に持っておやつを食べる） */}
+          {/* 全身キャラクター */}
           <View style={styles.stageCharacterRow}>
-            <BuddyCharacter
-              buddyId={selection.buddyId}
-              accessoryId={selection.accessoryId}
-              snackId={selection.snackId}
-              size={168}
-              animated
-              eatTrigger={eatTrigger}
-            />
+            {currentBuddy.image ? (
+              <Image
+                source={currentBuddy.image}
+                style={styles.stageBuddyImage}
+                resizeMode="contain"
+              />
+            ) : (
+              <BuddyCharacter
+                buddyId={selection.buddyId}
+                accessoryId={selection.accessoryId}
+                snackId={selection.snackId}
+                size={168}
+                animated
+                eatTrigger={eatTrigger}
+              />
+            )}
           </View>
         </TouchableOpacity>
 
-        {/* ② ステージの下：保有エコポイント＆救済・節約実績 */}
+        {/* ② ステージの下：保有エコポイントのみ */}
         <View style={styles.statsCard}>
           <View style={styles.pointRow}>
             <Text style={styles.pointLabel}>保有エコポイント</Text>
-            <Text key={points} style={styles.pointValue}>{points.toLocaleString()} pt</Text>
+            <Text key={points} style={styles.pointValue}>
+              {points.toLocaleString()} pt
+            </Text>
           </View>
         </View>
 
@@ -183,7 +201,7 @@ const handleConfirmPurchase = () => {
         {/* ④ アイテム一覧グリッド */}
         <View style={styles.grid}>
           {filteredItems.map((item) => {
-            const owned = isOwned(item.id);
+            const owned = ownedIds.includes(item.id);
             const selected = isSelected(item);
 
             return (
@@ -202,8 +220,16 @@ const handleConfirmPurchase = () => {
                     item.colorHex ? { backgroundColor: item.colorHex } : null,
                   ]}
                 >
-                  {item.category === 'buddy' ? (
-                    <BuddyCharacter buddyId={item.id} size={58} />
+                  {item.image ? (
+                    <Image
+                      source={item.image}
+                      style={
+                        item.category === 'bg'
+                          ? styles.itemBgImage
+                          : styles.itemImage
+                      }
+                      resizeMode={item.category === 'bg' ? 'cover' : 'contain'}
+                    />
                   ) : (
                     <Text style={styles.itemEmoji}>{item.emoji}</Text>
                   )}
@@ -262,8 +288,18 @@ const handleConfirmPurchase = () => {
                       : null,
                   ]}
                 >
-                  {confirmItem.category === 'buddy' ? (
-                    <BuddyCharacter buddyId={confirmItem.id} size={74} />
+                  {confirmItem.image ? (
+                    <Image
+                      source={confirmItem.image}
+                      style={
+                        confirmItem.category === 'bg'
+                          ? styles.modalBgImage
+                          : styles.modalImage
+                      }
+                      resizeMode={
+                        confirmItem.category === 'bg' ? 'cover' : 'contain'
+                      }
+                    />
                   ) : (
                     <Text style={styles.modalEmoji}>{confirmItem.emoji}</Text>
                   )}
@@ -319,7 +355,6 @@ const styles = StyleSheet.create({
   container: {
     padding: 16,
   },
-  // 左右いっぱいの全身表示ステージ
   stageCard: {
     width: '100%',
     height: 230,
@@ -332,6 +367,11 @@ const styles = StyleSheet.create({
     paddingBottom: 18,
     position: 'relative',
   },
+  stageBgImage: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
+  },
   nameTag: {
     position: 'absolute',
     top: 12,
@@ -342,6 +382,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     borderColor: '#EADBC8',
+    zIndex: 2,
   },
   nameTagText: {
     fontSize: 13,
@@ -352,12 +393,23 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: 'rgba(255, 255, 255, 0.88)',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: '#EADBC8',
+    zIndex: 2,
+  },
+  snackTagIcon: {
+    width: 16,
+    height: 16,
+  },
+  snackTagEmoji: {
+    fontSize: 13,
   },
   snackTagText: {
     fontSize: 11,
@@ -378,8 +430,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'center',
+    zIndex: 1,
   },
-  // ステージ下のポイント＆実績カード
+  stageBuddyImage: {
+    width: 168,
+    height: 168,
+  },
   statsCard: {
     marginTop: 12,
     backgroundColor: '#FFFFFF',
@@ -387,7 +443,6 @@ const styles = StyleSheet.create({
     padding: 14,
     borderWidth: 1,
     borderColor: '#EFE6D8',
-    gap: 10,
   },
   pointRow: {
     flexDirection: 'row',
@@ -407,33 +462,6 @@ const styles = StyleSheet.create({
     fontSize: 19,
     color: '#D97706',
     fontWeight: '700',
-  },
-  contributionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F6FAF7',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-  },
-  contributionBox: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  divider: {
-    width: 1,
-    height: 26,
-    backgroundColor: '#DCE8DF',
-  },
-  contributionTitle: {
-    fontSize: 12,
-    color: '#52796F',
-  },
-  contributionNumber: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#2F5D50',
-    marginTop: 2,
   },
   hintText: {
     fontSize: 12,
@@ -495,6 +523,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 8,
     overflow: 'hidden',
+  },
+  itemImage: {
+    width: 58,
+    height: 58,
+  },
+  itemBgImage: {
+    width: '100%',
+    height: '100%',
   },
   itemEmoji: {
     fontSize: 32,
@@ -559,6 +595,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 12,
     overflow: 'hidden',
+  },
+  modalImage: {
+    width: 72,
+    height: 72,
+  },
+  modalBgImage: {
+    width: '100%',
+    height: '100%',
   },
   modalEmoji: {
     fontSize: 38,
