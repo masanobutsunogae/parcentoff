@@ -1,4 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -92,6 +93,15 @@ type Post = {
   expiresAt?: Timestamp | null;
 };
 
+type FocusTarget = {
+  storeId?: string;
+  latitude: number;
+  longitude: number;
+  name?: string;
+  address?: string;
+  imageUrl?: string;
+};
+
 const formatDateInput = (date: Date) => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -112,13 +122,28 @@ const formatRemainingTime = (milliseconds: number) => {
   return `残り約${Math.floor(milliseconds / (60 * 60 * 1000))}時間`;
 };
 
-// Firestore Timestampから、投稿の閲覧時点での削除までの時間を表示します。
 const getPostRemainingTime = (post: Post) => {
   if (!post.expiresAt) return '削除予定なし';
   return formatRemainingTime(post.expiresAt.toDate().getTime() - Date.now());
 };
 
+function parseCoord(value: string | string[] | undefined): number | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (!raw) return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
 export default function SearchScreen() {
+  const params = useLocalSearchParams<{
+    storeId?: string;
+    lat?: string;
+    lng?: string;
+    storeName?: string;
+    storeAddress?: string;
+    storeImageUrl?: string;
+  }>();
+
   const { addPoints, spendPoints } = usePoints();
   const [MapComponent, setMapComponent] = useState<any>(null);
   const [selectedStore, setSelectedStore] = useState<Store | null>(null);
@@ -144,7 +169,8 @@ export default function SearchScreen() {
       },
       onPanResponderRelease: (_, gestureState) => {
         const collapsedY = Math.max(0, detailSheetHeight.current - 182);
-        const shouldCollapse = gestureState.dy > 55 ||
+        const shouldCollapse =
+          gestureState.dy > 55 ||
           (Math.abs(gestureState.dy) <= 55 && detailSheetDragStart.current > collapsedY / 2);
         detailSheetCollapsed.current = shouldCollapse;
         Animated.spring(detailSheetTranslateY, {
@@ -158,6 +184,7 @@ export default function SearchScreen() {
       onPanResponderTerminationRequest: () => false,
     })
   ).current;
+
   const [screen, setScreen] = useState<'map' | 'form'>('map');
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -177,6 +204,65 @@ export default function SearchScreen() {
   const [mapFocus, setMapFocus] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
   const searchPanelProgress = useRef(new Animated.Value(0)).current;
+
+  const [stores, setStores] = useState<Store[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const lastFocusedKeyRef = useRef<string>('');
+
+  const focusTarget = useMemo<FocusTarget | null>(() => {
+    const paramStoreId =
+      typeof params.storeId === 'string' ? params.storeId : undefined;
+    const matchedStore = paramStoreId
+      ? stores.find((s) => s.id === paramStoreId)
+      : undefined;
+
+    const lat =
+      typeof matchedStore?.latitude === 'number'
+        ? matchedStore.latitude
+        : parseCoord(params.lat);
+    const lng =
+      typeof matchedStore?.longitude === 'number'
+        ? matchedStore.longitude
+        : parseCoord(params.lng);
+
+    if (lat === null || lng === null) return null;
+
+    return {
+      storeId: matchedStore?.id ?? paramStoreId,
+      latitude: lat,
+      longitude: lng,
+      name: matchedStore?.name ?? params.storeName,
+      address: matchedStore?.address ?? params.storeAddress,
+      imageUrl: matchedStore?.imageUrl ?? params.storeImageUrl,
+    };
+  }, [
+    params.storeId,
+    params.lat,
+    params.lng,
+    params.storeName,
+    params.storeAddress,
+    params.storeImageUrl,
+    stores,
+  ]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+
+    const key = `${focusTarget.storeId ?? ''}:${focusTarget.latitude}:${focusTarget.longitude}`;
+    if (lastFocusedKeyRef.current === key) return;
+    lastFocusedKeyRef.current = key;
+
+    const matchedStore = focusTarget.storeId
+      ? stores.find((s) => s.id === focusTarget.storeId) ?? null
+      : null;
+
+    setScreen('map');
+    if (matchedStore) {
+      setSelectedMapPost(null);
+      setSelectedMapStore(matchedStore);
+    }
+    setMapFocus({ latitude: focusTarget.latitude, longitude: focusTarget.longitude });
+  }, [focusTarget, stores]);
 
   useEffect(() => {
     if (selectedMapStore || selectedMapPost) {
@@ -212,9 +298,6 @@ export default function SearchScreen() {
     }).start();
   }, [isSearchPanelOpen, searchPanelProgress]);
 
-  // Firestoreから取得した店舗・商品データ
-  const [stores, setStores] = useState<Store[]>([]);
-  const [posts, setPosts] = useState<Post[]>([]);
   const activeCommentPost = useMemo(
     () => posts.find((post) => post.id === commentTargetPostId) ?? null,
     [posts, commentTargetPostId]
@@ -224,7 +307,6 @@ export default function SearchScreen() {
   const [favoriteStoreIds, setFavoriteStoreIds] = useState<string[]>([]);
   const [storeImageUrls, setStoreImageUrls] = useState<Record<string, string>>({});
 
-  // ログイン状態とユーザーのお気に入り店舗を監視
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setUid(user?.uid ?? null);
@@ -339,7 +421,6 @@ export default function SearchScreen() {
     return `${month}/${day} ${hours}:${minutes}`;
   };
 
-  // FirestoreのimageUrlがgs://形式でもHTTP形式でも表示できるようにする
   useEffect(() => {
     let active = true;
 
@@ -373,6 +454,8 @@ export default function SearchScreen() {
       active = false;
     };
   }, [stores]);
+  // ※これ以降の投稿フォーム・コメントModal・StyleSheet部分は元のファイルのまま残すか、
+  //   末尾の閉じ括弧まで揃えてください。
 
   const [productName, setProductName] = useState('');
   const [originalPrice, setOriginalPrice] = useState('');
@@ -1041,6 +1124,13 @@ export default function SearchScreen() {
     fontSize: 16,
     color: '#243024',
   } as const;
+
+  function parseCoord(value: string | string[] | undefined): number | null {
+    const raw = Array.isArray(value) ? value[0] : value;
+    if (!raw) return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: '#F7F9F5' }}>

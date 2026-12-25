@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
@@ -44,6 +45,12 @@ type Post = {
 
 const DISTANCE_OPTIONS = [1, 3, 5, 10, null] as const;
 type DistanceOption = (typeof DISTANCE_OPTIONS)[number];
+
+const DISCOUNT_RATE_OPTIONS = [null, 20, 30, 50] as const;
+type DiscountRateOption = (typeof DISCOUNT_RATE_OPTIONS)[number];
+
+const MAX_PRICE_OPTIONS = [null, 300, 500, 1000] as const;
+type MaxPriceOption = (typeof MAX_PRICE_OPTIONS)[number];
 
 const DEFAULT_FOOD_IMAGE =
   'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600';
@@ -113,6 +120,7 @@ function formatDistance(km: number): string {
 }
 
 export default function HomeScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const topInset = Platform.OS === 'web' ? 0 : insets.top;
   const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
@@ -129,6 +137,8 @@ export default function HomeScreen() {
   const [showStoreManager, setShowStoreManager] = useState(false);
 
   const [maxDistanceKm, setMaxDistanceKm] = useState<DistanceOption>(5);
+  const [minDiscountRate, setMinDiscountRate] = useState<DiscountRateOption>(null);
+  const [maxPrice, setMaxPrice] = useState<MaxPriceOption>(null);
 
   const [currentLocation, setCurrentLocation] = useState<{
     latitude: number;
@@ -191,7 +201,7 @@ export default function HomeScreen() {
 
   const getCurrentLocation = (targetDistance: DistanceOption = maxDistanceKm) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocationMessage('この環境では位置情報を取得できません。');
+      setLocationMessage('この環境では位置情報を取得できません（あいうえお順で表示中）');
       return;
     }
 
@@ -214,12 +224,13 @@ export default function HomeScreen() {
       },
       (error) => {
         console.error('現在地の取得に失敗:', error);
+        setCurrentLocation(null);
         if (error.code === error.PERMISSION_DENIED) {
-          setLocationMessage('位置情報の利用が許可されていません。');
+          setLocationMessage('位置情報未許可のため、あいうえお順で表示中');
         } else if (error.code === error.TIMEOUT) {
-          setLocationMessage('位置情報の取得がタイムアウトしました。');
+          setLocationMessage('位置情報タイムアウトのため、あいうえお順で表示中');
         } else {
-          setLocationMessage('現在地を取得できませんでした。');
+          setLocationMessage('現在地未取得のため、あいうえお順で表示中');
         }
         setIsGettingLocation(false);
       },
@@ -303,6 +314,37 @@ export default function HomeScreen() {
     }
   };
 
+  // 店舗を設定：現在地があれば距離順、なければあいうえお順
+  const sortedStores = useMemo(() => {
+    const withDistance = stores.map((store) => {
+      const distanceKm =
+        currentLocation &&
+        typeof store.latitude === 'number' &&
+        typeof store.longitude === 'number'
+          ? getDistanceKm(
+              currentLocation.latitude,
+              currentLocation.longitude,
+              store.latitude,
+              store.longitude
+            )
+          : null;
+      return { store, distanceKm };
+    });
+
+    if (currentLocation) {
+      return withDistance
+        .sort((a, b) => {
+          const distDiff = (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity);
+          if (distDiff !== 0) return distDiff;
+          return a.store.name.localeCompare(b.store.name, 'ja');
+        });
+    }
+
+    return withDistance.sort((a, b) =>
+      a.store.name.localeCompare(b.store.name, 'ja')
+    );
+  }, [stores, currentLocation]);
+
   const enrichedPosts = useMemo(() => {
     const favoriteSet = new Set(favoriteStoreIds);
 
@@ -341,6 +383,8 @@ export default function HomeScreen() {
       return {
         post,
         store,
+        lat,
+        lng,
         storeName: store?.name ?? '近くのお店・投稿',
         imageUri: resolvePostImage(post, store),
         distanceKm,
@@ -366,17 +410,64 @@ export default function HomeScreen() {
   }, [enrichedPosts, userId, favoriteStoreIds, currentLocation]);
 
   const nearbyDeals = useMemo(() => {
-    const filtered = enrichedPosts.filter(({ distanceKm }) => {
-      if (!currentLocation || maxDistanceKm === null) return true;
-      return distanceKm !== null && distanceKm <= maxDistanceKm;
+    const filtered = enrichedPosts.filter(({ post, distanceKm }) => {
+      if (currentLocation && maxDistanceKm !== null) {
+        if (distanceKm === null || distanceKm > maxDistanceKm) {
+          return false;
+        }
+      }
+      if (minDiscountRate !== null) {
+        if (Number(post.discountRate ?? 0) < minDiscountRate) {
+          return false;
+        }
+      }
+      if (maxPrice !== null) {
+        if (Number(post.discountPrice ?? 0) > maxPrice) {
+          return false;
+        }
+      }
+      return true;
     });
     return sortByProximityOrDate(filtered);
-  }, [enrichedPosts, currentLocation, maxDistanceKm]);
+  }, [enrichedPosts, currentLocation, maxDistanceKm, minDiscountRate, maxPrice]);
 
+  const hasActiveFilter =
+    maxDistanceKm !== 5 || minDiscountRate !== null || maxPrice !== null;
+
+  const resetFilters = () => {
+    setMaxDistanceKm(5);
+    setMinDiscountRate(null);
+    setMaxPrice(null);
+  };
+
+  const handlePressDealCard = (item: (typeof enrichedPosts)[number]) => {
+    const store = item.store;
+    const targetStoreId = store?.id ?? item.post.storeId ?? '';
+    const lat = typeof store?.latitude === 'number' ? store.latitude : item.lat;
+    const lng = typeof store?.longitude === 'number' ? store.longitude : item.lng;
+
+    router.push({
+      pathname: '/search',
+      params: {
+        ...(targetStoreId ? { storeId: targetStoreId } : {}),
+        ...(lat !== null && lat !== undefined ? { lat: String(lat) } : {}),
+        ...(lng !== null && lng !== undefined ? { lng: String(lng) } : {}),
+        ...(store?.name ? { storeName: store.name } : {}),
+        ...(store?.address ? { storeAddress: store.address } : {}),
+        ...(store?.imageUrl ? { storeImageUrl: store.imageUrl } : {}),
+      },
+    } as any);
+  };
+  
   const renderDealCard = (item: (typeof enrichedPosts)[number]) => {
     const { post, storeName, imageUri, distanceKm } = item;
     return (
-      <TouchableOpacity key={post.id} style={styles.postCard} activeOpacity={0.8}>
+      <TouchableOpacity
+        key={post.id}
+        style={styles.postCard}
+        activeOpacity={0.8}
+        onPress={() => handlePressDealCard(item)}
+      >
         <Image source={{ uri: imageUri }} style={styles.postImage} />
         <View style={styles.postInfo}>
           <Text style={styles.discount}>
@@ -444,9 +535,9 @@ export default function HomeScreen() {
 
           {favoriteNotice ? <Text style={styles.noticeText}>{favoriteNotice}</Text> : null}
 
-          {showStoreManager && stores.length > 0 ? (
+          {showStoreManager && sortedStores.length > 0 ? (
             <View style={styles.storeToggleWrap}>
-              {stores.map((store) => {
+              {sortedStores.map(({ store, distanceKm }) => {
                 const isFav = favoriteStoreIds.includes(store.id);
                 return (
                   <Pressable
@@ -455,7 +546,10 @@ export default function HomeScreen() {
                     style={[styles.storeToggleCard, isFav && styles.storeToggleCardActive]}
                   >
                     <View style={styles.storeToggleInfo}>
-                      <Text style={styles.storeToggleName}>{store.name}</Text>
+                      <Text style={styles.storeToggleName}>
+                        {store.name}
+                        {distanceKm !== null ? `  ${formatDistance(distanceKm)}` : ''}
+                      </Text>
                       {store.address ? (
                         <Text style={styles.storeToggleAddress} numberOfLines={1}>
                           {store.address}
@@ -491,12 +585,16 @@ export default function HomeScreen() {
 
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>
-              近くのお店の割引情報
-              {maxDistanceKm !== null ? `（${maxDistanceKm}km以内）` : ''}
-            </Text>
+            <Text style={styles.sectionTitle}>周辺店舗情報</Text>
+            {hasActiveFilter ? (
+              <Pressable onPress={resetFilters}>
+                <Text style={styles.manageToggleText}>絞り込み解除</Text>
+              </Pressable>
+            ) : null}
           </View>
 
+          {/* 距離絞り込み */}
+          <Text style={styles.filterLabel}>距離</Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -507,8 +605,68 @@ export default function HomeScreen() {
               const label = option === null ? 'すべて' : `${option}km以内`;
               return (
                 <Pressable
-                  key={option === null ? 'all' : `${option}km`}
+                  key={option === null ? 'dist-all' : `dist-${option}`}
                   onPress={() => setMaxDistanceKm(option)}
+                  style={[styles.filterChip, isActive && styles.filterChipActive]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      isActive && styles.filterChipTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* 割引率絞り込み */}
+          <Text style={styles.filterLabel}>割引率</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterRow}
+          >
+            {DISCOUNT_RATE_OPTIONS.map((option) => {
+              const isActive = minDiscountRate === option;
+              const label = option === null ? 'すべて' : `${option}%以上`;
+              return (
+                <Pressable
+                  key={option === null ? 'rate-all' : `rate-${option}`}
+                  onPress={() => setMinDiscountRate(option)}
+                  style={[styles.filterChip, isActive && styles.filterChipActive]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      isActive && styles.filterChipTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* 値段絞り込み */}
+          <Text style={styles.filterLabel}>値段（割引後）</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterRow}
+          >
+            {MAX_PRICE_OPTIONS.map((option) => {
+              const isActive = maxPrice === option;
+              const label = option === null ? 'すべて' : `〜${option.toLocaleString()}円`;
+              return (
+                <Pressable
+                  key={option === null ? 'price-all' : `price-${option}`}
+                  onPress={() => setMaxPrice(option)}
                   style={[styles.filterChip, isActive && styles.filterChipActive]}
                 >
                   <Text
@@ -537,9 +695,7 @@ export default function HomeScreen() {
           ) : nearbyDeals.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyText}>
-                {currentLocation && maxDistanceKm !== null
-                  ? `現在地から${maxDistanceKm}km以内の割引情報は見つかりませんでした。`
-                  : '表示できる割引情報がまだありません。'}
+                条件に合う周辺店舗情報は見つかりませんでした。
               </Text>
             </View>
           ) : (
@@ -626,6 +782,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#2E7D32',
+  },
+  filterLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#526052',
+    marginBottom: 4,
   },
   filterRow: {
     gap: 8,
