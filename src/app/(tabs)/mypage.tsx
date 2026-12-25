@@ -104,10 +104,10 @@ export default function MyPageScreen() {
   const menuItems: MenuItem[] = [
     {
       id: 'photo',
-      title: '写真で検索',
-      description: '野菜などの写真から、使い道に合わせた使用タイミングや熟し度合いを提案します',
-      badge: 'AI提案',
-      icon: 'camera-outline',
+      title: '検索',
+      description: '野菜などの使い道に合わせた使用タイミングや熟し度合いを提案します',
+      badge: '提案',
+      icon: 'search-outline',
       color: '#2B6CB0',
       bg: '#EBF4FF',
       borderColor: '#CBE0FA',
@@ -115,7 +115,7 @@ export default function MyPageScreen() {
     {
       id: 'help',
       title: 'ヘルプ',
-      description: 'アプリの基本的な使い方や、ポイントの貯め方・よくある質問を確認できます',
+      description: 'アプリの基本的な使い方や、ポイントの貯め方を確認できます',
       badge: 'ガイド',
       icon: 'help-circle-outline',
       color: '#4F8A10',
