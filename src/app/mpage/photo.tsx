@@ -1,18 +1,8 @@
-import {
-  getVegetableGuide,
-  predictRipeness,
-  type RipenessPrediction,
-  type TouchFeel,
-  type UsageTiming,
-} from '@/photoservices/ripenessPredictor';
+import { getVegetableGuide, type TouchFeel, type UsageTiming } from '@/photoservices/ripenessPredictor';
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -21,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const USAGE_OPTIONS: { id: UsageTiming; label: string; hint: string }[] = [
   { id: 'today', label: '今日すぐ使う', hint: '食べごろ・完熟向き' },
@@ -35,21 +26,84 @@ const TOUCH_OPTIONS: { id: TouchFeel; label: string }[] = [
   { id: 'soft_or_heavy', label: '柔らかめ・重め' },
 ];
 
-const SUGGESTED_VEGGIES = ['アボカド', 'トマト', 'バナナ', 'りんご' , 'ピーマン', 'ナス', 'みかん', 'ほうれん草', '大根'];
+const SUGGESTED_VEGGIES = [
+  'アボカド',
+  'トマト',
+  'バナナ',
+  'りんご',
+  'ピーマン',
+  'ナス',
+  'みかん',
+  'ほうれん草',
+  '大根',
+];
+
+function getTimingAdvice(
+  usageTiming: UsageTiming,
+  touchFeel: TouchFeel,
+  cookingNote: string
+): { headline: string; body: string } {
+  const noteSuffix = cookingNote.trim() ? `（「${cookingNote.trim()}」向け）` : '';
+
+  if (usageTiming === 'today') {
+    if (touchFeel === 'firm_or_light') {
+      return {
+        headline: `今日使うなら、加熱調理や下ごしらえが安心です${noteSuffix}`,
+        body: '硬め・軽めの状態なので、生食よりも炒め物・煮込み・スープなどに回す方が食感よく使い切れます。',
+      };
+    }
+    return {
+      headline: `今日すぐ使うタイミングに合っています${noteSuffix}`,
+      body: '確認ポイント表で色ムラや傷みがないかだけさっと見て、早めに使い切りましょう。',
+    };
+  }
+
+  if (usageTiming === 'tomorrow') {
+    if (touchFeel === 'soft_or_heavy') {
+      return {
+        headline: `少し柔らかめなので、明日まで待たず今日中の消費も検討を${noteSuffix}`,
+        body: '熟度が進んでいる可能性があるため、冷蔵庫の奥に置かず優先的に使うのが安全です。',
+      };
+    }
+    return {
+      headline: `明日〜2日後を見据えた調整がしやすい状態です${noteSuffix}`,
+      body: '保存温度（冷蔵・野菜室・常温）を確認しつつ、使う直前に色と硬さを再チェックしてください。',
+    };
+  }
+
+  if (touchFeel === 'soft_or_heavy') {
+    return {
+      headline: `数日後まで持つか注意が必要です${noteSuffix}`,
+      body: '柔らかめ・重めの食材は日持ちしにくいため、下茹でや冷凍保存を視野に入れると無駄を防げます。',
+    };
+  }
+  return {
+    headline: `数日〜1週間後を想定した保存向きの目安です${noteSuffix}`,
+    body: '乾燥や温度変化を避けて保存し、調理前に表の「避けたい目安」が出ていないか確認してください。',
+  };
+}
 
 export default function PhotoScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const topInset = Platform.OS === 'web' ? 0 : insets.top;
+  const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
 
-  const [imageUri, setImageUri] = useState<string | null>(null);
   const [usageTiming, setUsageTiming] = useState<UsageTiming>('today');
   const [vegetableName, setVegetableName] = useState('');
   const [cookingNote, setCookingNote] = useState('');
   const [touchFeel, setTouchFeel] = useState<TouchFeel>('unknown');
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [prediction, setPrediction] = useState<RipenessPrediction | null>(null);
+  const [showSummary, setShowSummary] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(true);
 
   const trimmedVegetable = vegetableName.trim();
   const activeGuide = trimmedVegetable ? getVegetableGuide(trimmedVegetable) : null;
+
+  useEffect(() => {
+    if (activeGuide) {
+      setIsGuideOpen(true);
+    }
+  }, [activeGuide?.displayName]);
 
   const handleClose = () => {
     if (router.canGoBack()) {
@@ -59,97 +113,16 @@ export default function PhotoScreen() {
     }
   };
 
-  // アルバム・ファイルから画像を取り込む
-  const pickFromLibrary = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (Platform.OS !== 'web' && !permission.granted) {
-      Alert.alert(
-        '権限が必要です',
-        '写真を選ぶにはフォトライブラリへのアクセス許可が必要です。'
-      );
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [4, 3],
-      quality: 0.8,
-    });
-
-    if (!result.canceled && result.assets[0]) {
-      setImageUri(result.assets[0].uri);
-      setPrediction(null);
-    }
-  };
-
-  // カメラで撮影して画像を取り込む
-  const takePhoto = async () => {
-    if (Platform.OS === 'web') {
-      Alert.alert(
-        'ブラウザでの撮影について',
-        '端末カメラを使う場合は実機/エミュレータをお試しください。ブラウザからは画像ファイルを選択できます。',
-        [{ text: '画像を選ぶ', onPress: pickFromLibrary }, { text: '閉じる' }]
-      );
-      return;
-    }
-
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert(
-        '権限が必要です',
-        '撮影するにはカメラへのアクセス許可が必要です。'
-      );
-      return;
-    }
-
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [4, 3],
-      quality: 0.8,
-    });
-
-    if (!result.canceled && result.assets[0]) {
-      setImageUri(result.assets[0].uri);
-      setPrediction(null);
-    }
-  };
-
-  // 熟度チェック実行
-  const handleAnalyze = async () => {
-    if (!imageUri) {
-      Alert.alert('画像がありません', '先に写真を選ぶか撮影してください。');
-      return;
-    }
-
-    setIsAnalyzing(true);
-    setPrediction(null);
-    try {
-      const res = await predictRipeness({
-        imageUri,
-        vegetableName,
-        usageTiming,
-        touchFeel,
-        cookingNote,
-      });
-      setPrediction(res);
-    } catch (e) {
-      console.warn(e);
-      Alert.alert('判定エラー', '熟度チェック中にエラーが発生しました。');
-    } finally {
-      setIsAnalyzing(false);
-    }
-  };
+  const timingAdvice = getTimingAdvice(usageTiming, touchFeel, cookingNote);
 
   return (
     <View style={styles.container}>
       {/* 右上に×を表示するヘッダー */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>写真で熟し度チェック</Text>
+      <View style={[styles.header, { paddingTop: topInset }]}>
+        <Text style={styles.headerTitle}>食材の使いどき・熟し度ガイド</Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="熟し度チェック画面を閉じてマイページに戻る"
+          accessibilityLabel="ガイド画面を閉じてマイページに戻る"
           onPress={handleClose}
           hitSlop={10}
           style={styles.closeButton}
@@ -158,19 +131,94 @@ export default function PhotoScreen() {
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.contentContainer}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.contentContainer,
+          { paddingBottom: 40 + bottomInset },
+        ]}
+      >
         {/* 概要カード */}
         <View style={styles.introCard}>
-          <Ionicons name="image-outline" size={32} color="#4A90E2" />
+          <Ionicons name="search-outline" size={30} color="#4A90E2" />
           <View style={styles.introTextWrap}>
-            <Text style={styles.title}>野菜の確認ポイントと熟し度チェック</Text>
+            <Text style={styles.title}>使い道に合わせた使用タイミングと目安</Text>
             <Text style={styles.description}>
-              食材ごとの確認ポイントを表で確認し、使う予定日や料理に合わせて写真から熟度を目安判定します。
+              写真を使わず、食材・予定日・手触りから確認ポイントと使いどきの目安を確認できます。
             </Text>
           </View>
         </View>
 
-        {/* 使うタイミング選択 */}
+        {/* 1. 野菜の種類入力欄 */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>何の食材ですか？</Text>
+          <TextInput
+            value={vegetableName}
+            onChangeText={(text) => {
+              setVegetableName(text);
+              setShowSummary(false);
+            }}
+            placeholder="例：アボカド、トマト、バナナ"
+            placeholderTextColor="#99A399"
+            style={styles.veggieInput}
+            maxLength={30}
+          />
+          <View style={styles.chipRow}>
+            {SUGGESTED_VEGGIES.map((veggie) => {
+              const selected = trimmedVegetable === veggie;
+              return (
+                <Pressable
+                  key={veggie}
+                  onPress={() => {
+                    setVegetableName(veggie);
+                    setShowSummary(false);
+                  }}
+                  style={[styles.chip, selected && styles.chipSelected]}
+                >
+                  <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+                    {veggie}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* 2. 確認ポイント表（折りたたみ対応） */}
+        {activeGuide ? (
+          <View style={styles.guideCard}>
+            <Pressable
+              onPress={() => setIsGuideOpen((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityLabel={isGuideOpen ? '確認ポイント表を閉じる' : '確認ポイント表を開く'}
+              style={styles.guideHeader}
+            >
+              <Text style={styles.guideTitle}>{activeGuide.displayName} の確認ポイント表</Text>
+              <Ionicons
+                name={isGuideOpen ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color="#4A554A"
+              />
+            </Pressable>
+
+            {isGuideOpen ? (
+              <>
+                <Text style={styles.guideSummary}>{activeGuide.summary}</Text>
+                <View style={styles.tableWrap}>
+                  {activeGuide.checklist.map((row) => (
+                    <View key={row.point} style={styles.tableRow}>
+                      <Text style={styles.tablePoint}>{row.point}</Text>
+                      <Text style={styles.tableGood}>よい目安：{row.goodSign}</Text>
+                      <Text style={styles.tableCaution}>避けたい目安：{row.cautionSign}</Text>
+                      <Text style={styles.tablePhotoNote}>見るべき補足：{row.photoNote}</Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* 3. 使うタイミング選択 */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>いつ使う予定ですか？</Text>
           <View style={styles.optionList}>
@@ -181,7 +229,7 @@ export default function PhotoScreen() {
                   key={opt.id}
                   onPress={() => {
                     setUsageTiming(opt.id);
-                    setPrediction(null);
+                    setShowSummary(false);
                   }}
                   style={[styles.optionCard, active && styles.optionCardActive]}
                 >
@@ -197,68 +245,14 @@ export default function PhotoScreen() {
           </View>
         </View>
 
-        {/* 野菜の種類入力欄 */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>何の食材ですか？</Text>
-          <TextInput
-            value={vegetableName}
-            onChangeText={(text) => {
-              setVegetableName(text);
-              setPrediction(null);
-            }}
-            placeholder="例：アボカド、トマト、バナナ"
-            placeholderTextColor="#99A399"
-            style={styles.veggieInput}
-            maxLength={30}
-          />
-          <View style={styles.chipRow}>
-            {SUGGESTED_VEGGIES.map((veggie) => {
-              const selected = trimmedVegetable === veggie;
-              return (
-                <Pressable
-                  key={veggie}
-                  onPress={() => {
-                    setVegetableName(veggie);
-                    setPrediction(null);
-                  }}
-                  style={[styles.chip, selected && styles.chipSelected]}
-                >
-                  <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
-                    {veggie}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* 野菜入力・選択時に表示する確認ポイント表 */}
-        {activeGuide ? (
-          <View style={styles.guideCard}>
-            <Text style={styles.guideTitle}>{activeGuide.displayName} の確認ポイント表</Text>
-            <Text style={styles.guideSummary}>{activeGuide.summary}</Text>
-
-            <View style={styles.tableWrap}>
-              {activeGuide.checklist.map((row) => (
-                <View key={row.point} style={styles.tableRow}>
-                  <Text style={styles.tablePoint}>{row.point}</Text>
-                  <Text style={styles.tableGood}>よい目安：{row.goodSign}</Text>
-                  <Text style={styles.tableCaution}>避けたい目安：{row.cautionSign}</Text>
-                  <Text style={styles.tablePhotoNote}>写真での補足：{row.photoNote}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        ) : null}
-
-        {/* 料理・用途メモと手触り（任意） */}
+        {/* 4. 料理・用途メモと手触り（任意） */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>どんな料理・用途で使いますか？（任意）</Text>
           <TextInput
             value={cookingNote}
             onChangeText={(text) => {
               setCookingNote(text);
-              setPrediction(null);
+              setShowSummary(false);
             }}
             placeholder="例：サラダ、ポキ丼、ディップ、トマトソース"
             placeholderTextColor="#99A399"
@@ -275,7 +269,7 @@ export default function PhotoScreen() {
                   key={opt.id}
                   onPress={() => {
                     setTouchFeel(opt.id);
-                    setPrediction(null);
+                    setShowSummary(false);
                   }}
                   style={[styles.touchChip, active && styles.touchChipActive]}
                 >
@@ -288,71 +282,17 @@ export default function PhotoScreen() {
           </View>
         </View>
 
-        {/* 画像プレビューエリア */}
-        <View style={styles.previewBox}>
-          {imageUri ? (
-            <>
-              <Image source={{ uri: imageUri }} style={styles.previewImage} resizeMode="cover" />
-              <Pressable
-                onPress={() => {
-                  setImageUri(null);
-                  setPrediction(null);
-                }}
-                style={styles.clearImageButton}
-              >
-                <Ionicons name="trash-outline" size={16} color="#FFFFFF" />
-                <Text style={styles.clearImageText}>画像をクリア</Text>
-              </Pressable>
-            </>
-          ) : (
-            <View style={styles.placeholderWrap}>
-              <Ionicons name="camera-outline" size={44} color="#8A998A" />
-              <Text style={styles.placeholderText}>
-                まだ画像が選択されていません
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* 取り込みボタン群 */}
-        <View style={styles.buttonRow}>
-          <Pressable onPress={pickFromLibrary} style={[styles.actionBtn, styles.libraryBtn]}>
-            <Ionicons name="images-outline" size={20} color="#FFFFFF" />
-            <Text style={styles.actionBtnText}>写真を選ぶ</Text>
-          </Pressable>
-
-          <Pressable onPress={takePhoto} style={[styles.actionBtn, styles.cameraBtn]}>
-            <Ionicons name="camera" size={20} color="#FFFFFF" />
-            <Text style={styles.actionBtnText}>カメラで撮る</Text>
-          </Pressable>
-        </View>
-
-        {/* チェック実行ボタン */}
-        <Pressable
-          onPress={handleAnalyze}
-          disabled={!imageUri || isAnalyzing}
-          style={[
-            styles.analyzeBtn,
-            (!imageUri || isAnalyzing) && styles.analyzeBtnDisabled,
-          ]}
-        >
-          {isAnalyzing ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.analyzeBtnText}>熟し度をチェックする</Text>
-          )}
+        {/* 目安表示ボタン */}
+        <Pressable onPress={() => setShowSummary(true)} style={styles.analyzeBtn}>
+          <Text style={styles.analyzeBtnText}>使いどきの目安を表示する</Text>
         </Pressable>
 
-        {prediction ? (
+        {showSummary ? (
           <View style={styles.resultBox}>
             <Text style={styles.resultTitle}>
-              {prediction.vegetableName}：{prediction.stageLabel}（スコア {prediction.ripenessScore}）
+              {trimmedVegetable || '選択した食材'}：{timingAdvice.headline}
             </Text>
-            <Text style={styles.resultMatch}>{prediction.matchLabel}</Text>
-            <Text style={styles.resultText}>{prediction.advice}</Text>
-            {prediction.debugInfo ? (
-              <Text style={styles.debugText}>{prediction.debugInfo}</Text>
-            ) : null}
+            <Text style={styles.resultText}>{timingAdvice.body}</Text>
           </View>
         ) : null}
       </ScrollView>
@@ -376,7 +316,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   headerTitle: {
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: 'bold',
     color: '#243024',
   },
@@ -390,7 +330,6 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     padding: 18,
-    paddingBottom: 40,
     gap: 16,
   },
   introCard: {
@@ -505,10 +444,17 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
+  guideHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   guideTitle: {
     fontSize: 15,
     fontWeight: 'bold',
     color: '#243024',
+    flex: 1,
   },
   guideSummary: {
     fontSize: 12,
@@ -571,80 +517,11 @@ const styles = StyleSheet.create({
   touchChipTextActive: {
     color: '#FFFFFF',
   },
-  previewBox: {
-    width: '100%',
-    aspectRatio: 4 / 3,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#DCE2DA',
-    overflow: 'hidden',
-    justifyContent: 'center',
-    alignItems: 'center',
-    position: 'relative',
-  },
-  previewImage: {
-    width: '100%',
-    height: '100%',
-  },
-  clearImageButton: {
-    position: 'absolute',
-    right: 10,
-    bottom: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  clearImageText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  placeholderWrap: {
-    alignItems: 'center',
-    gap: 8,
-    padding: 16,
-  },
-  placeholderText: {
-    fontSize: 14,
-    color: '#687368',
-  },
-  buttonRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  actionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
-    borderRadius: 10,
-  },
-  libraryBtn: {
-    backgroundColor: '#4A90E2',
-  },
-  cameraBtn: {
-    backgroundColor: '#35A853',
-  },
-  actionBtnText: {
-    color: '#FFFFFF',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
   analyzeBtn: {
     backgroundColor: '#243024',
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
-  },
-  analyzeBtnDisabled: {
-    opacity: 0.45,
   },
   analyzeBtnText: {
     color: '#FFFFFF',
@@ -664,19 +541,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: 'bold',
   },
-  resultMatch: {
-    color: '#287A3B',
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
   resultText: {
     color: '#243024',
     fontSize: 14,
     lineHeight: 20,
-  },
-  debugText: {
-    color: '#596659',
-    fontSize: 12,
-    marginTop: 2,
   },
 });

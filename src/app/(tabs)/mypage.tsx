@@ -18,6 +18,17 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { auth, db } from '../../../firebaseConfig';
 
+type MenuItem = {
+  id: 'help' | 'photo';
+  title: string;
+  description: string;
+  badge: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  color: string;
+  bg: string;
+  borderColor: string;
+};
+
 export default function MyPageScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -31,7 +42,6 @@ export default function MyPageScreen() {
   const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
   const topInset = Platform.OS === 'web' ? 0 : insets.top;
 
-  // Firestoreから現在のユーザー名をリアルタイム取得
   useEffect(() => {
     let unsubSnap: (() => void) | undefined;
 
@@ -59,13 +69,11 @@ export default function MyPageScreen() {
     };
   }, []);
 
-  // 編集開始
   const handleStartEdit = () => {
     setDraftName(userName === 'ユーザー名' ? '' : userName);
     setIsEditingName(true);
   };
 
-  // Firestoreへユーザー名を保存
   const handleSaveName = async () => {
     const trimmed = draftName.trim();
     if (!trimmed) {
@@ -93,12 +101,31 @@ export default function MyPageScreen() {
     }
   };
 
-  const menuItems = [
-    { id: 'help', title: 'ヘルプ', icon: 'help-circle-outline', color: '#7ED321', bg: '#F4FCE3' },
-    // { id: 'info', title: '情報を提供する', icon: 'information-circle-outline', color: '#9013FE', bg: '#F8F0FF' },
-    { id: 'photo', title: '写真で検索', icon: 'image-outline', color: '#4A90E2', bg: '#EBF3FF' },
-    // { id: 'favorites', title: 'お気に入り', icon: 'heart-outline', color: '#FF4D4D', bg: '#FFE5E5' },
+  const menuItems: MenuItem[] = [
+    {
+      id: 'photo',
+      title: '検索',
+      description: '野菜などの使い道に合わせた使用タイミングや熟し度合いを提案します',
+      badge: '提案',
+      icon: 'search-outline',
+      color: '#2B6CB0',
+      bg: '#EBF4FF',
+      borderColor: '#CBE0FA',
+    },
+    {
+      id: 'help',
+      title: 'ヘルプ',
+      description: 'アプリの基本的な使い方や、ポイントの貯め方を確認できます',
+      badge: 'ガイド',
+      icon: 'help-circle-outline',
+      color: '#4F8A10',
+      bg: '#F2FBE1',
+      borderColor: '#D6ECAF',
+    },
   ];
+
+  const rankLabel =
+    points >= 1000 ? 'エコ達人' : points >= 300 ? 'エコアシスト' : 'エコビギナー';
 
   return (
     <ScrollView
@@ -114,10 +141,9 @@ export default function MyPageScreen() {
       {/* ユーザープロフィールエリア */}
       <View style={styles.profileCard}>
         <View style={styles.avatarContainer}>
-          <UserAvatarIcon size={84} />
+          <UserAvatarIcon size={108} />
         </View>
 
-        {/* ユーザー名表示＆インライン編集 */}
         {isEditingName ? (
           <View style={styles.editNameRow}>
             <TextInput
@@ -153,33 +179,58 @@ export default function MyPageScreen() {
               onPress={handleStartEdit}
               activeOpacity={0.7}
             >
-              <Ionicons name="pencil-outline" size={16} color="#666666" />
+              <Ionicons name="pencil-outline" size={18} color="#555555" />
             </TouchableOpacity>
           </View>
         )}
 
-        {/* ポイント表示 */}
-        <View style={styles.pointContainer}>
-          <Ionicons name="ribbon-outline" size={20} color="#FFD700" />
-          <Text style={styles.pointLabel}>保有エコポイント:</Text>
-          <Text key={points} style={styles.pointValue}>{points.toLocaleString()} pt</Text>
+        <View style={styles.rankBadge}>
+          <Ionicons name="leaf-outline" size={14} color="#2E7D32" />
+          <Text style={styles.rankBadgeText}>{rankLabel}</Text>
+        </View>
+
+        <View style={styles.pointBox}>
+          <View style={styles.pointBoxHeader}>
+            <Ionicons name="ribbon-outline" size={20} color="#D48800" />
+            <Text style={styles.pointLabel}>保有エコポイント</Text>
+          </View>
+          <Text key={points} style={styles.pointValue}>
+            {points.toLocaleString()}
+            <Text style={styles.pointUnit}> pt</Text>
+          </Text>
         </View>
       </View>
 
-      {/* メニューカード一覧（2列×自動折り返し） */}
-      <View style={styles.menuGrid}>
+      {/* メニューセクション */}
+      <Text style={styles.sectionHeading}>サポート・便利機能</Text>
+      <View style={styles.menuStack}>
         {menuItems.map((item) => (
           <TouchableOpacity
             key={item.id}
-            style={[styles.menuCard, { backgroundColor: item.bg }]}
-            activeOpacity={0.8}
-            onPress={() => {
-              router.push(`/mpage/${item.id}` as any);
-              console.log(`Navigating to ${item.id}`);
-            }}
+            style={[
+              styles.wideCard,
+              { backgroundColor: item.bg, borderColor: item.borderColor },
+            ]}
+            activeOpacity={0.85}
+            onPress={() => router.push(`/mpage/${item.id}` as any)}
           >
-            <Ionicons name={item.icon as any} size={36} color={item.color} style={styles.menuIcon} />
-            <Text style={styles.menuTitle}>{item.title}</Text>
+            <View style={styles.wideIconBadge}>
+              <Ionicons name={item.icon} size={32} color={item.color} />
+            </View>
+
+            <View style={styles.wideTextGroup}>
+              <View style={styles.wideTitleRow}>
+                <Text style={styles.wideTitle}>{item.title}</Text>
+                <View style={[styles.badgePill, { borderColor: item.borderColor }]}>
+                  <Text style={[styles.badgePillText, { color: item.color }]}>
+                    {item.badge}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.wideDescription}>{item.description}</Text>
+            </View>
+
+            <Ionicons name="chevron-forward" size={22} color={item.color} />
           </TouchableOpacity>
         ))}
       </View>
@@ -193,125 +244,187 @@ const styles = StyleSheet.create({
     backgroundColor: '#F7F9F5',
   },
   contentContainer: {
-    padding: 16,
+    paddingHorizontal: 16,
   },
   profileCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 20,
+    borderRadius: 22,
+    paddingVertical: 28,
+    paddingHorizontal: 20,
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 22,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
     elevation: 3,
   },
   avatarContainer: {
-    marginBottom: 8,
+    marginBottom: 14,
   },
   nameDisplayRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    marginBottom: 4,
+    gap: 8,
+    marginBottom: 8,
   },
   userName: {
-    fontSize: 20,
+    fontSize: 28,
     fontWeight: 'bold',
-    color: '#333333',
+    color: '#222A22',
   },
   editIconButton: {
-    padding: 5,
+    padding: 7,
     borderRadius: 999,
-    backgroundColor: '#F2F4F0',
+    backgroundColor: '#F0F4EE',
   },
   editNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    marginBottom: 6,
+    marginBottom: 10,
   },
   nameInput: {
     borderWidth: 1.5,
     borderColor: '#4A8B71',
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    fontSize: 16,
+    paddingVertical: 7,
+    fontSize: 18,
     color: '#333333',
     backgroundColor: '#FFFFFF',
-    minWidth: 150,
+    minWidth: 160,
   },
   saveButton: {
     backgroundColor: '#4A8B71',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
     borderRadius: 10,
   },
   saveButtonText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: 'bold',
   },
   cancelButton: {
     backgroundColor: '#EEEEEE',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
     borderRadius: 10,
   },
   cancelButtonText: {
     color: '#666666',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
   },
-  pointContainer: {
+  rankBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 8,
-    backgroundColor: '#FFF9F6',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    gap: 8,
+    gap: 4,
+    backgroundColor: '#E8F5E4',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    marginBottom: 18,
+  },
+  rankBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2E7D32',
+  },
+  pointBox: {
+    width: '100%',
+    backgroundColor: '#FFF9EC',
+    borderWidth: 1,
+    borderColor: '#F5E1B0',
+    borderRadius: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    alignItems: 'center',
+    gap: 4,
+  },
+  pointBoxHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   pointLabel: {
     fontSize: 14,
-    color: '#666666',
+    fontWeight: '600',
+    color: '#665533',
   },
   pointValue: {
-    fontSize: 16,
+    fontSize: 38,
     fontWeight: 'bold',
-    color: '#D48800',
+    color: '#C78500',
+    letterSpacing: 0.5,
   },
-  menuGrid: {
+  pointUnit: {
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  sectionHeading: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#4A554A',
+    marginBottom: 10,
+    marginLeft: 4,
+  },
+  menuStack: {
+    gap: 14,
+  },
+  wideCard: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  menuCard: {
-    width: '48%',
-    aspectRatio: 4 / 3,
-    borderRadius: 16,
-    padding: 12,
-    justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 4,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    gap: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
   },
-  menuIcon: {
-    marginBottom: 8,
+  wideIconBadge: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  menuTitle: {
-    fontSize: 16,
+  wideTextGroup: {
+    flex: 1,
+    gap: 6,
+  },
+  wideTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  wideTitle: {
+    fontSize: 18,
     fontWeight: 'bold',
-    marginBottom: 12,
+    color: '#222A22',
+  },
+  badgePill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  badgePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  wideDescription: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#4F5A4F',
   },
 });
